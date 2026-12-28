@@ -133,10 +133,10 @@ pub(super) async fn arte_existente_para_painel(
     .fetch_optional(pool)
     .await
     .map_err(db_error)?;
-    let Some((a, b, c, d, e, f)) = row else {
+    let Some(arte) = row else {
         return Err(StatusCode::NOT_FOUND);
     };
-    for path in [a, b, c, d, e, f].into_iter().flatten() {
+    for path in [arte.0, arte.1, arte.2, arte.3, arte.4, arte.5].into_iter().flatten() {
         if tokio::fs::metadata(&path).await.is_ok_and(|m| m.is_file()) {
             // Só preserva a revalidação condicional; não negocia conversão com o FFmpeg.
             let mut condicionais = HeaderMap::new();
