@@ -5,35 +5,39 @@ enum class ModoEnergia(
     val id: String,
     val scanIntervalSecs: Long,
     val maxTranscodes: Int,
-    val locksSempreAtivos: Boolean,
+    val wifiSempreAtivo: Boolean,
     val janelaInatividadeSegs: Long,
 ) {
-    /** Reduz atividades em segundo plano, prioriza Direct Play e libera locks quando ocioso. */
+    /** Prioriza Direct Play e usa Wi-Fi de desempenho apenas com sessões recentes. */
     ECONOMICO(
         id = "economico",
         scanIntervalSecs = 0L,
         maxTranscodes = 1,
-        locksSempreAtivos = false,
+        wifiSempreAtivo = false,
         janelaInatividadeSegs = 180L,
     ),
 
-    /** Equilibra consumo e responsividade: varredura a cada 15 min e locks sob demanda. */
+    /** Varredura a cada 15 min e Wi-Fi solicitado enquanto o servidor estiver ativo. */
     EQUILIBRADO(
         id = "equilibrado",
         scanIntervalSecs = 900L,
         maxTranscodes = 1,
-        locksSempreAtivos = false,
+        wifiSempreAtivo = true,
         janelaInatividadeSegs = 300L,
     ),
 
-    /** Destinado ao aparelho no carregador: até 2 transcodificações e locks mantidos. */
+    /** Destinado ao aparelho no carregador: até 2 transcodificações. */
     DESEMPENHO(
         id = "desempenho",
         scanIntervalSecs = 300L,
         maxTranscodes = 2,
-        locksSempreAtivos = true,
+        wifiSempreAtivo = true,
         janelaInatividadeSegs = 600L,
     );
+
+    /** O WakeLock da CPU independe do perfil. Economize energia de Wi-Fi quando possível. */
+    fun manterWifi(sessoesRecentes: Int, superaquecido: Boolean, bateriaBaixa: Boolean): Boolean =
+        !superaquecido && (sessoesRecentes > 0 || (wifiSempreAtivo && !bateriaBaixa))
 
     companion object {
         fun deId(id: String?): ModoEnergia =

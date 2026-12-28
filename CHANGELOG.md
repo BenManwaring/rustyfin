@@ -3,6 +3,12 @@
 Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/);
 versionamento [SemVer](https://semver.org/lang/pt-BR/) (na série 0.x, mudanças incompatíveis sobem o MINOR).
 
+## [Não lançado]
+
+### Corrigido
+- **Android com a tela apagada:** mantém o WakeLock da CPU enquanto o servidor estiver ativo, mesmo sem sessões recentes, com renovação a cada 30 s e timeout de segurança de 15 min. Solicita HIGH_PERF até Android 13 e LOW_LATENCY a partir do Android 10; o modo Econômico e bateria baixa reservam Wi-Fi apenas com sessões recentes, e a proteção térmica libera esses WifiLocks. Aquisição, renovação e liberação respeitam a geração do serviço; a descoberta multicast também é liberada no encerramento. A CPU pode consumir mais bateria em repouso; Android 14+ ainda pode economizar Wi-Fi com a tela apagada.
+- **Configuração de bateria no Android:** mostra o estado real da isenção de otimização e permite solicitá-la novamente caso tenha sido recusada ou revogada. Status de CPU e Wi-Fi separados indicam reservas solicitadas, não garantias do hardware.
+
 ## [0.48.1] - 2026-12-27
 
 ### Corrigido

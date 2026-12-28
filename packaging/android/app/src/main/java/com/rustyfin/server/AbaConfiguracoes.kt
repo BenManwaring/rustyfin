@@ -2,6 +2,7 @@ package com.rustyfin.server
 
 import android.graphics.Color
 import android.graphics.Typeface
+import android.os.PowerManager
 import android.text.InputType
 import android.view.Gravity
 import android.view.View
@@ -17,6 +18,7 @@ import org.json.JSONObject
 internal class AbaConfiguracoes(
     private val tela: TelaServidor,
     private val aoSelecionarModo: (ModoEnergia) -> Unit,
+    private val aoPedirIsencaoBateria: () -> Unit,
     private val aoSelecionarEncoder: (String) -> Unit,
     private val aoEscolherPastaWeb: () -> Unit,
     private val aoLimparPastaWeb: () -> Unit,
@@ -36,6 +38,8 @@ internal class AbaConfiguracoes(
     private lateinit var encoderDescricao: TextView
     private lateinit var locksStatus: TextView
     private lateinit var thermalStatus: TextView
+    private lateinit var bateriaStatus: TextView
+    private lateinit var btnIsencaoBateria: TextView
     private lateinit var webDirText: TextView
     private lateinit var limparWebBtn: TextView
     private lateinit var versaoCompatSpinner: Spinner
@@ -184,6 +188,19 @@ internal class AbaConfiguracoes(
 
         c.addView(locksStatus)
         c.addView(thermalStatus)
+
+        bateriaStatus = rotuloPequeno("").apply {
+            textSize = 12f
+            setPadding(0, dp(12), 0, dp(4))
+        }
+        c.addView(bateriaStatus)
+        c.addView(rotuloPequeno(getString(R.string.battery_exemption_hint)))
+        btnIsencaoBateria = botao(
+            getString(R.string.battery_exemption_request), TelaServidor.Estilo.CONTORNO, compacto = true
+        ) { aoPedirIsencaoBateria() }
+        c.addView(btnIsencaoBateria, LinearLayout.LayoutParams(-1, -2).apply {
+            topMargin = dp(8)
+        })
         c
     }
 
@@ -399,9 +416,12 @@ internal class AbaConfiguracoes(
         val usaHw = encPreferido == "auto" || encPreferido == "h264_mediacodec"
         aplicarEstilo(btnEncSw, if (!usaHw) TelaServidor.Estilo.PRIMARIO else TelaServidor.Estilo.TONAL)
         aplicarEstilo(btnEncHw, if (usaHw) TelaServidor.Estilo.PRIMARIO else TelaServidor.Estilo.TONAL)
-        locksStatus.text = getString(
-            if (RustyfinService.locksAtivos) R.string.locks_active else R.string.locks_idle
+        locksStatus.text = RustyfinService.textoLocks(this)
+        val isento = getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName)
+        bateriaStatus.text = getString(
+            if (isento) R.string.battery_exemption_granted else R.string.battery_exemption_missing
         )
+        btnIsencaoBateria.visibility = if (isento) View.GONE else View.VISIBLE
         thermalStatus.text = getString(
             if (RustyfinService.pausaTermicaAtiva || RustyfinService.superaquecido) {
                 R.string.thermal_paused

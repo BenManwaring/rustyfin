@@ -1,8 +1,10 @@
 package com.rustyfin.server
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.animation.ObjectAnimator
 import android.animation.ValueAnimator
+import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipDescription
 import android.content.ClipboardManager
@@ -19,7 +21,9 @@ import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import android.os.PersistableBundle
+import android.os.PowerManager
 import android.provider.DocumentsContract
+import android.provider.Settings
 import android.view.View
 import android.widget.FrameLayout
 import android.widget.LinearLayout
@@ -76,10 +80,13 @@ class MainActivity : TelaServidor() {
     private var estadoNaTela: RustyfinService.Estado? = null
     private var pulso: ObjectAnimator? = null
     private var ultimoLog = ""
+    private var notificacaoPendente = false
 
     private companion object {
         const val INTERVALO_MS = 5_000L
         const val CHAVE_ABA = "aba_atual"
+        const val CHAVE_BATERIA_PEDIDA = "isencao_bateria_pedida"
+        const val PEDIDO_NOTIFICACAO = 100
     }
 
     /** Sem nenhuma biblioteca no servidor: as duas que o app oferece criar. */
@@ -177,6 +184,7 @@ class MainActivity : TelaServidor() {
         abaConfiguracoes = AbaConfiguracoes(
             tela = this,
             aoSelecionarModo = ::selecionarModoEnergia,
+            aoPedirIsencaoBateria = { pedirIsencaoDeBateria(apenasPrimeiraVez = false) },
             aoSelecionarEncoder = { encoder ->
                 if (encoder != RustyfinService.lerVideoEncoder(this)) {
                     RustyfinService.salvarVideoEncoder(this, encoder)
@@ -600,6 +608,7 @@ class MainActivity : TelaServidor() {
         refreshUi()
         handler.removeCallbacks(atualizarDados)
         handler.post(atualizarDados)
+        if (!notificacaoPendente) pedirIsencaoDeBateria(apenasPrimeiraVez = true)
     }
 
     override fun onPause() {
@@ -687,12 +696,53 @@ class MainActivity : TelaServidor() {
             if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
                 != PackageManager.PERMISSION_GRANTED
             ) {
+                notificacaoPendente = true
                 ActivityCompat.requestPermissions(
                     this,
                     arrayOf(Manifest.permission.POST_NOTIFICATIONS),
-                    100
+                    PEDIDO_NOTIFICACAO
                 )
+                return
             }
         }
+    }
+
+    override fun onRequestPermissionsResult(codigo: Int, permissoes: Array<out String>, resultados: IntArray) {
+        super.onRequestPermissionsResult(codigo, permissoes, resultados)
+        if (codigo == PEDIDO_NOTIFICACAO) {
+            notificacaoPendente = false
+            pedirIsencaoDeBateria(apenasPrimeiraVez = true)
+        }
+    }
+
+    /** A disponibilidade contínua do servidor LAN é a função central do app. A decisão é sempre do usuário. */
+    @SuppressLint("BatteryLife")
+    private fun pedirIsencaoDeBateria(apenasPrimeiraVez: Boolean) {
+        if (notificacaoPendente) return
+        if (apenasPrimeiraVez && !temAcessoAosArquivos()) return
+        val prefs = getSharedPreferences(RustyfinService.PREFS_NAME, Context.MODE_PRIVATE)
+        if (apenasPrimeiraVez && prefs.getBoolean(CHAVE_BATERIA_PEDIDA, false)) return
+        if (getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName)) return
+
+        val abriu = abrirConfiguracaoDeBateria(
+            Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName"))
+        ) || abrirConfiguracaoDeBateria(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+        if (abriu) {
+            // Evita repetir o pedido automaticamente quando recusado; a configuração permite tentar novamente.
+            prefs.edit().putBoolean(CHAVE_BATERIA_PEDIDA, true).apply()
+        } else {
+            // Não repita a mensagem automaticamente a cada onResume em ROMs sem esta tela.
+            if (apenasPrimeiraVez) prefs.edit().putBoolean(CHAVE_BATERIA_PEDIDA, true).apply()
+            toast(getString(R.string.battery_settings_unavailable))
+        }
+    }
+
+    private fun abrirConfiguracaoDeBateria(intent: Intent): Boolean = try {
+        startActivity(intent)
+        true
+    } catch (_: ActivityNotFoundException) {
+        false
+    } catch (_: SecurityException) {
+        false
     }
 }

@@ -30,18 +30,21 @@ class RustyfinService : Service() {
     enum class Estado { PARADO, INICIANDO, ATIVO, PARANDO }
 
     private val cicloLock = Any()
+    private val avaliacaoEnergiaLock = Any()
     private val principal = Handler(Looper.getMainLooper())
     private var process: Process? = null
     private var geracao: Long = 0L
     private var wakeLock: PowerManager.WakeLock? = null
-    private var wifiLock: WifiManager.WifiLock? = null
+    private val wifiLocks = mutableMapOf<Int, WifiManager.WifiLock>()
     private var multicastLock: WifiManager.MulticastLock? = null
     private var ambiente: AmbienteServidor? = null
 
     private val monitorEnergia = object : Runnable {
         override fun run() {
-            if (estado == Estado.ATIVO) {
-                Thread { avaliarEnergiaELocks() }.start()
+            synchronized(cicloLock) {
+                if (estado != Estado.ATIVO) return
+                val atual = geracao
+                Thread { avaliarEnergiaELocks(atual) }.start()
                 principal.postDelayed(this, INTERVALO_ENERGIA_MS)
             }
         }
@@ -108,8 +111,18 @@ class RustyfinService : Service() {
             private set
 
         @Volatile
-        var locksAtivos: Boolean = false
+        var cpuLockAtivo: Boolean = false
             private set
+
+        @Volatile
+        var wifiLockAtivo: Boolean = false
+            private set
+
+        fun textoLocks(contexto: Context): String = contexto.getString(
+            R.string.locks_status,
+            contexto.getString(if (cpuLockAtivo) R.string.lock_requested else R.string.lock_released),
+            contexto.getString(if (wifiLockAtivo) R.string.lock_requested else R.string.lock_released)
+        )
 
         @Volatile
         var sessoesRecentes: Int = 0
@@ -205,8 +218,11 @@ class RustyfinService : Service() {
                 carregando = plugado
                 val mudouQuente = superaquecido != quente
                 superaquecido = quente
-                if (mudouQuente && estado == Estado.ATIVO) {
-                    Thread { avaliarEnergiaELocks() }.start()
+                if (mudouQuente) {
+                    synchronized(cicloLock) {
+                        if (estado == Estado.INICIANDO && quente) atualizarWifiLocks(false)
+                    }
+                    geracaoEmExecucao()?.let { atual -> Thread { avaliarEnergiaELocks(atual) }.start() }
                 }
                 notificarEstado()
             }
@@ -222,29 +238,33 @@ class RustyfinService : Service() {
             ACTION_APLICAR_MODO -> {
                 val novo = ModoEnergia.deId(intent.getStringExtra(EXTRA_MODO))
                 salvarModo(this, novo)
-                if (estado == Estado.ATIVO) {
+                geracaoEmExecucao()?.let { atual ->
                     Thread {
+                        if (!geracaoAtiva(atual)) return@Thread
                         aplicarConfiguracaoNoServidor(novo, forcarTermico = superaquecido)
-                        avaliarEnergiaELocks()
+                        avaliarEnergiaELocks(atual)
                     }.start()
                 }
                 notificarEstado()
                 return if (estado == Estado.PARADO) START_NOT_STICKY else START_STICKY
             }
             ACTION_RESTART -> {
+                val geracaoEsperada = synchronized(cicloLock) {
+                    if (estado == Estado.PARANDO) return START_STICKY
+                    geracao
+                }
                 val ip = currentIp.ifBlank { detectLanIp() }
                 currentUrl = "http://$ip:$PORTA"
                 startForegroundCompat(buildNotification(getString(R.string.starting_server)))
                 Thread {
-                    pararSincrono()
-                    iniciarServidor(ip)
+                    pararSincrono(geracaoEsperada)?.let { iniciarServidor(ip, geracaoEsperada = it) }
                 }.start()
                 return START_STICKY
             }
         }
 
         val deveIniciar = synchronized(cicloLock) {
-            estado == Estado.PARADO || estado == Estado.PARANDO
+            estado == Estado.PARADO
         }
         if (deveIniciar) {
             val ip = currentIp.ifBlank { detectLanIp() }
@@ -299,17 +319,19 @@ class RustyfinService : Service() {
         }
     }
 
-    private fun iniciarServidor(ip: String) {
+    private fun iniciarServidor(ip: String, geracaoEsperada: Long? = null) {
         val minhaGeracao: Long
         synchronized(cicloLock) {
-            if (estado == Estado.INICIANDO || estado == Estado.ATIVO) return
+            if (estado != Estado.PARADO || (geracaoEsperada != null && geracao != geracaoEsperada)) return
             geracao++
             minhaGeracao = geracao
             estado = Estado.INICIANDO
+            // Aquisição e mudança de estado são atômicas em relação a stop/restart.
+            renovarCpuLock()
+            atualizarWifiLocks(!superaquecido)
+            acquireMulticastLock()
         }
         notificarEstado()
-        // Durante a inicialização, mantém locks temporariamente para garantir subida rápida.
-        acquireLocks(registrar = false)
 
         val binary = File(applicationInfo.nativeLibraryDir, "librustyfin.so")
         if (!binary.exists()) {
@@ -325,7 +347,6 @@ class RustyfinService : Service() {
             .replace("-", "")
             .also { prefs.edit().putString(KEY_SERVER_ID, it).apply() }
         val modo = modoEnergia
-        acquireMulticastLock()
 
         Thread {
             var proc: Process? = null
@@ -472,10 +493,13 @@ class RustyfinService : Service() {
                 if (ativou) {
                     registrarLog(getString(R.string.log_ready, currentUrl))
                     aplicarConfiguracaoNoServidor(modoEnergia, forcarTermico = superaquecido)
-                    avaliarEnergiaELocks()
-                    atualizarNotificacao(textoNotificacaoAtiva())
-                    principal.removeCallbacks(monitorEnergia)
-                    principal.postDelayed(monitorEnergia, INTERVALO_ENERGIA_MS)
+                    avaliarEnergiaELocks(minhaGeracao)
+                    synchronized(cicloLock) {
+                        if (geracao != minhaGeracao || estado != Estado.ATIVO) return
+                        atualizarNotificacao(textoNotificacaoAtiva())
+                        principal.removeCallbacks(monitorEnergia)
+                        principal.postDelayed(monitorEnergia, INTERVALO_ENERGIA_MS)
+                    }
                     notificarEstado()
                 }
                 return
@@ -506,58 +530,59 @@ class RustyfinService : Service() {
         }
     }
 
-    /** Avalia proteção térmica e gerencia WakeLock/WifiLock sob demanda conforme o modo de energia. */
-    private fun avaliarEnergiaELocks() {
-        if (estado != Estado.ATIVO) return
+    private fun geracaoEmExecucao(): Long? = synchronized(cicloLock) {
+        if (estado == Estado.ATIVO) geracao else null
+    }
 
-        // 1. Proteção térmica automática
-        val quenteAgora = superaquecido
-        if (quenteAgora && !pausaTermicaAtiva) {
-            pausaTermicaAtiva = true
-            registrarLog(getString(R.string.log_thermal_pause))
-            aplicarConfiguracaoNoServidor(modoEnergia, forcarTermico = true)
-            atualizarNotificacao(textoNotificacaoAtiva())
-        } else if (!quenteAgora && pausaTermicaAtiva) {
-            pausaTermicaAtiva = false
-            registrarLog(getString(R.string.log_thermal_resume))
-            aplicarConfiguracaoNoServidor(modoEnergia, forcarTermico = false)
-            atualizarNotificacao(textoNotificacaoAtiva())
-        }
+    private fun bateriaBaixa(): Boolean = !carregando && nivelBateria in 0..19
 
-        // 2. Perfil efetivo (Desempenho fora do carregador com bateria < 20% recua para Equilibrado)
-        val modoEfetivo = if (
-            modoEnergia == ModoEnergia.DESEMPENHO &&
-            !carregando &&
-            nivelBateria in 0..19
-        ) {
-            ModoEnergia.EQUILIBRADO
-        } else {
-            modoEnergia
-        }
+    /** Renova a CPU antes de chamar a API local e só altera locks da geração atual. */
+    private fun avaliarEnergiaELocks(minhaGeracao: Long) {
+        synchronized(avaliacaoEnergiaLock) {
+            val mudouTermico = synchronized(cicloLock) {
+                if (geracao != minhaGeracao || estado != Estado.ATIVO) return
+                renovarCpuLock()
+                atualizarWifiLocks(modoEnergia.manterWifi(sessoesRecentes, superaquecido, bateriaBaixa()))
+                val mudou = pausaTermicaAtiva != superaquecido
+                pausaTermicaAtiva = superaquecido
+                if (mudou) {
+                    registrarLog(getString(if (pausaTermicaAtiva) R.string.log_thermal_pause else R.string.log_thermal_resume))
+                    atualizarNotificacao(textoNotificacaoAtiva())
+                }
+                mudou
+            }
+            // Não mantenha cicloLock durante chamadas HTTP.
+            if (mudouTermico && geracaoAtiva(minhaGeracao)) {
+                aplicarConfiguracaoNoServidor(modoEnergia, forcarTermico = superaquecido)
+            }
 
-        // 3. Contagem de sessões ativas recentes
-        val agoraSegs = System.currentTimeMillis() / 1000L
-        val janela = if (pausaTermicaAtiva) 120L else modoEfetivo.janelaInatividadeSegs
-        val recentes = try {
-            PainelLocal.sessoes().count { it.lastUsed > 0L && (agoraSegs - it.lastUsed) <= janela }
-        } catch (_: Exception) {
-            sessoesRecentes
-        }
-        sessoesRecentes = recentes
+            // 2. Perfil efetivo (Desempenho fora do carregador com bateria < 20% recua para Equilibrado)
+            val modoEfetivo = if (
+                modoEnergia == ModoEnergia.DESEMPENHO &&
+                !carregando &&
+                nivelBateria in 0..19
+            ) {
+                ModoEnergia.EQUILIBRADO
+            } else {
+                modoEnergia
+            }
 
-        // 4. Gestão inteligente de WakeLock e WifiLock
-        val manterLocks = when {
-            pausaTermicaAtiva -> recentes > 0
-            modoEfetivo.locksSempreAtivos -> true
-            else -> recentes > 0
+            // 3. Contagem de sessões ativas recentes
+            val agoraSegs = System.currentTimeMillis() / 1000L
+            val janela = if (pausaTermicaAtiva) 120L else modoEfetivo.janelaInatividadeSegs
+            val recentes = try {
+                PainelLocal.sessoes().count { it.lastUsed > 0L && (agoraSegs - it.lastUsed) <= janela }
+            } catch (_: Exception) {
+                sessoesRecentes
+            }
+            synchronized(cicloLock) {
+                // Um stop/restart pode ter acontecido enquanto a consulta HTTP estava em andamento.
+                if (geracao != minhaGeracao || estado != Estado.ATIVO) return
+                sessoesRecentes = recentes
+                atualizarWifiLocks(modoEnergia.manterWifi(recentes, superaquecido, bateriaBaixa()))
+            }
+            notificarEstado()
         }
-
-        if (manterLocks) {
-            acquireLocks(registrar = !locksAtivos)
-        } else {
-            releaseLocks(registrar = locksAtivos)
-        }
-        notificarEstado()
     }
 
     private fun geracaoAtiva(minhaGeracao: Long): Boolean = synchronized(cicloLock) {
@@ -570,32 +595,29 @@ class RustyfinService : Service() {
                 false
             } else {
                 estado = Estado.PARADO
+                principal.removeCallbacks(monitorEnergia)
+                limparEnergia()
+                if (encerrarServico) {
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                    stopSelf()
+                }
                 true
             }
         }
-        if (mudou) {
-            principal.removeCallbacks(monitorEnergia)
-            pausaTermicaAtiva = false
-            sessoesRecentes = 0
-            releaseLocks(registrar = false)
-            notificarEstado()
-            if (encerrarServico) {
-                stopForeground(STOP_FOREGROUND_REMOVE)
-                stopSelf()
-            }
-        }
+        if (mudou) notificarEstado()
     }
 
-    private fun pararSincrono() {
-        principal.removeCallbacks(monitorEnergia)
+    private fun pararSincrono(geracaoEsperada: Long): Long? {
         val proc: Process?
+        val geracaoParada: Long
         synchronized(cicloLock) {
+            if (estado == Estado.PARANDO || geracao != geracaoEsperada) return null
+            principal.removeCallbacks(monitorEnergia)
             geracao++
+            geracaoParada = geracao
             proc = process
             process = null
-            if (estado != Estado.PARADO) {
-                estado = Estado.PARANDO
-            }
+            estado = Estado.PARANDO
         }
         notificarEstado()
         if (proc != null) {
@@ -603,26 +625,26 @@ class RustyfinService : Service() {
             encerrarProcesso(proc)
         }
         synchronized(cicloLock) {
+            if (geracao != geracaoParada || estado != Estado.PARANDO) return null
+            limparEnergia()
             estado = Estado.PARADO
         }
-        pausaTermicaAtiva = false
-        sessoesRecentes = 0
-        releaseLocks(registrar = false)
         notificarEstado()
+        return geracaoParada
     }
 
     private fun pararServidor(encerrarServico: Boolean) {
-        principal.removeCallbacks(monitorEnergia)
         val proc: Process?
         val tinhaAtividade: Boolean
+        val geracaoParada: Long
         synchronized(cicloLock) {
+            principal.removeCallbacks(monitorEnergia)
             geracao++
+            geracaoParada = geracao
             proc = process
             process = null
             tinhaAtividade = estado != Estado.PARADO
-            if (tinhaAtividade) {
-                estado = Estado.PARANDO
-            }
+            estado = Estado.PARANDO
         }
         if (tinhaAtividade) {
             registrarLog(getString(R.string.log_stopping))
@@ -630,22 +652,18 @@ class RustyfinService : Service() {
             notificarEstado()
         }
         Thread {
-            if (proc != null) {
-                encerrarProcesso(proc)
-            }
+            if (proc != null) encerrarProcesso(proc)
             synchronized(cicloLock) {
-                if (estado == Estado.PARANDO) {
-                    estado = Estado.PARADO
+                // Não limpe locks de uma geração que nasceu depois desta parada.
+                if (geracao != geracaoParada || estado != Estado.PARANDO) return@Thread
+                limparEnergia()
+                estado = Estado.PARADO
+                if (encerrarServico) {
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                    stopSelf()
                 }
             }
-            pausaTermicaAtiva = false
-            sessoesRecentes = 0
-            releaseLocks(registrar = false)
             notificarEstado()
-            if (encerrarServico) {
-                stopForeground(STOP_FOREGROUND_REMOVE)
-                stopSelf()
-            }
         }.start()
     }
 
@@ -661,54 +679,82 @@ class RustyfinService : Service() {
         }
     }
 
-    @Synchronized
-    private fun acquireLocks(registrar: Boolean) {
-        val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
-        if (wakeLock == null) {
-            wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Rustyfin::ServerWakeLock")
-                .apply { setReferenceCounted(false) }
+    // Chamadas abaixo devem ocorrer exclusivamente sob cicloLock.
+    private fun renovarCpuLock() {
+        try {
+            if (wakeLock == null) {
+                val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+                wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Rustyfin::ServerWakeLock")
+                    .apply { setReferenceCounted(false) }
+            }
+            // O servidor precisa receber a primeira requisição também depois de horas ocioso.
+            // O timeout ainda limita um eventual vazamento se o monitor deixar de renovar.
+            wakeLock?.acquire(WAKELOCK_TIMEOUT_MS)
+        } catch (e: Exception) {
+            registrarLog(getString(R.string.log_lock_error, "CPU", e.message.orEmpty()))
         }
-        // Renova o timeout de segurança para seguir as boas práticas do Android.
-        wakeLock?.acquire(WAKELOCK_TIMEOUT_MS)
+        cpuLockAtivo = wakeLock?.isHeld == true
+    }
 
-        if (wifiLock?.isHeld != true) {
-            val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
-            val lockMode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                WifiManager.WIFI_MODE_FULL_LOW_LATENCY
-            } else {
-                @Suppress("DEPRECATION")
-                WifiManager.WIFI_MODE_FULL_HIGH_PERF
-            }
-            wifiLock = wm.createWifiLock(lockMode, "Rustyfin::WifiLock").apply {
-                setReferenceCounted(false)
-                acquire()
-            }
+    /** HIGH_PERF funciona com a tela apagada até API 33 (quando suportado pelo hardware).
+     * A partir da API 34, ele equivale a LOW_LATENCY, que só atua com tela ligada e app em primeiro plano.
+     */
+    private fun modosDeWifiLock(): List<Int> = buildList {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            @Suppress("DEPRECATION")
+            add(WifiManager.WIFI_MODE_FULL_HIGH_PERF)
         }
-        val jaEstava = locksAtivos
-        locksAtivos = true
-        if (registrar && !jaEstava) {
-            registrarLog(getString(R.string.log_locks_acquired, sessoesRecentes))
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            add(WifiManager.WIFI_MODE_FULL_LOW_LATENCY)
         }
     }
 
-    @Synchronized
-    private fun releaseLocks(registrar: Boolean) {
+    private fun atualizarWifiLocks(manter: Boolean) {
+        val antes = wifiLockAtivo
+        if (manter) {
+            val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+            for (modo in if (wm != null) modosDeWifiLock() else emptyList()) {
+                try {
+                    // Guarda a referência antes de adquirir e tenta novamente se o lock deixou de ser mantido.
+                    val lock = wifiLocks.getOrPut(modo) {
+                        checkNotNull(wm).createWifiLock(modo, "Rustyfin::WifiLock").apply { setReferenceCounted(false) }
+                    }
+                    if (!lock.isHeld) lock.acquire()
+                } catch (e: Exception) {
+                    registrarLog(getString(R.string.log_lock_error, "Wi-Fi/$modo", e.message.orEmpty()))
+                }
+            }
+        } else {
+            wifiLocks.values.forEach { lock ->
+                try {
+                    if (lock.isHeld) lock.release()
+                } catch (e: Exception) {
+                    registrarLog(getString(R.string.log_lock_error, "Wi-Fi", e.message.orEmpty()))
+                }
+            }
+            // Se a liberação falhar, mantenha a referência para tentar novamente no próximo ciclo.
+            wifiLocks.entries.removeAll { !it.value.isHeld }
+        }
+        wifiLockAtivo = wifiLocks.values.any { it.isHeld }
+        if (antes != wifiLockAtivo) {
+            registrarLog(getString(if (wifiLockAtivo) R.string.log_wifi_acquired else R.string.log_wifi_released))
+        }
+    }
+
+    private fun limparEnergia() {
+        pausaTermicaAtiva = false
+        sessoesRecentes = 0
         try {
             if (wakeLock?.isHeld == true) wakeLock?.release()
-        } catch (_: Exception) {}
-        try {
-            if (wifiLock?.isHeld == true) wifiLock?.release()
-        } catch (_: Exception) {}
-        wakeLock = null
-        wifiLock = null
-        val estavaAtivo = locksAtivos
-        locksAtivos = false
-        if (registrar && estavaAtivo) {
-            registrarLog(getString(R.string.log_locks_released))
+        } catch (e: Exception) {
+            registrarLog(getString(R.string.log_lock_error, "CPU", e.message.orEmpty()))
         }
+        if (wakeLock?.isHeld != true) wakeLock = null
+        cpuLockAtivo = wakeLock?.isHeld == true
+        atualizarWifiLocks(false)
+        releaseMulticastLock()
     }
 
-    @Synchronized
     private fun acquireMulticastLock() {
         if (multicastLock?.isHeld == true) return
         try {
@@ -720,12 +766,11 @@ class RustyfinService : Service() {
         } catch (_: Exception) {}
     }
 
-    @Synchronized
     private fun releaseMulticastLock() {
         try {
             if (multicastLock?.isHeld == true) multicastLock?.release()
         } catch (_: Exception) {}
-        multicastLock = null
+        if (multicastLock?.isHeld != true) multicastLock = null
     }
 
     private fun createNotificationChannel() {
@@ -772,14 +817,12 @@ class RustyfinService : Service() {
         val proc = synchronized(cicloLock) {
             geracao++
             estado = Estado.PARADO
+            limparEnergia()
             process.also { process = null }
         }
         if (proc != null) {
             Thread { encerrarProcesso(proc) }.start()
         }
-        pausaTermicaAtiva = false
-        sessoesRecentes = 0
-        releaseLocks(registrar = false)
         notificarEstado()
         super.onDestroy()
     }

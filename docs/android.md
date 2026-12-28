@@ -15,7 +15,8 @@ Para rodar com desempenho nativo e sem ser encerrado pelo gerenciamento de energ
    - Empacotar o executável Rust como `app/src/main/jniLibs/arm64-v8a/librustyfin.so` com `packaging.jniLibs.useLegacyPackaging = true` e `android:extractNativeLibs="true"` faz o sistema extrair o binário para `applicationInfo.nativeLibraryDir` com permissão de execução.
 2. **Foreground Service (`mediaPlayback`), estados, rede e logs**:
    - O `RustyfinService` usa `foregroundServiceType="mediaPlayback"` (que não sofre o limite de 6 horas imposto ao tipo `dataSync` no Android 15/16).
-   - Gerencia `PowerManager.PARTIAL_WAKE_LOCK` (sempre com timeout de segurança de 15 min) e `WifiManager.WIFI_MODE_FULL_LOW_LATENCY` sob demanda conforme o perfil de energia (**Econômico**, **Equilibrado** ou **Desempenho**), além de `WifiManager.MulticastLock` (`CHANGE_WIFI_MULTICAST_STATE`) contínuo para receber broadcasts UDP `7359` de descoberta automática na rede local, liberando os bloqueios de energia quando o servidor está ocioso e ativando pausa térmica automática em caso de superaquecimento (`>= 45 °C` ou `THERMAL_STATUS_SEVERE`).
+   - Mantém o `PowerManager.PARTIAL_WAKE_LOCK` em todos os perfis enquanto o servidor estiver ativo, inclusive ocioso, renovando a cada 30 s (timeout de segurança de 15 min). **Econômico** solicita WifiLocks apenas com sessões recentes; **Equilibrado** e **Desempenho** os mantêm enquanto ativos, exceto sem sessões recentes quando a bateria está abaixo de 20% e fora do carregador. Em superaquecimento (`>= 45 °C` ou `THERMAL_STATUS_SEVERE`), libera os WifiLocks e reduz atividades do servidor, mas mantém a CPU para responder a clientes. O `WifiManager.MulticastLock` permite descoberta UDP `7359` e é liberado junto aos outros locks ao parar o servidor. O consumo em repouso pode aumentar.
+   - Solicita `WIFI_MODE_FULL_HIGH_PERF` até Android 13 (API 33, depende do hardware) e `WIFI_MODE_FULL_LOW_LATENCY` a partir do Android 10. No Android 14+ o HIGH_PERF foi substituído por LOW_LATENCY, que não atua com a tela apagada. Isenção de otimização de bateria é relevante para Doze; o app pede uma vez automaticamente e mostra o estado real em Configurações > Perfil de energia, onde também permite solicitar novamente. Essas medidas não garantem Wi-Fi sem economia em todos os aparelhos.
    - Gera e persiste um `RUSTYFIN_SERVER_ID` único por aparelho (e `RUSTYFIN_SERVER_NAME = "Rustyfin Mobile"`) para não conflitar com outros servidores Rustyfin na mesma rede.
    - Controla explicitamente os estados (`PARADO`, `INICIANDO`, `ATIVO`, `PARANDO`): só marca como **ATIVO** após resposta HTTP 200 em `/System/Ping` e permite parar/cancelar com segurança durante a inicialização.
    - Monitora mudanças de rede Wi-Fi/Ethernet (`AmbienteServidor` com `ConnectivityManager.NetworkCallback`) para atualizar automaticamente o endereço exibido e a notificação sem precisar reiniciar o app.
@@ -148,3 +149,16 @@ adb push target\aarch64-linux-android\release\rustyfin /data/local/tmp/rustyfin-
 adb shell "chmod +x /data/local/tmp/rustyfin-app/rustyfin"
 adb shell "cd /data/local/tmp/rustyfin-app && RUSTYFIN_DATA_DIR=/data/local/tmp/rustyfin-app/data RUSTYFIN_MEDIA_DIRS=/sdcard/Movies,/sdcard/Download RUSTYFIN_TRICKPLAY=0 ./rustyfin"
 ```
+
+
+### Validação de reprodução com a tela apagada
+
+Em um aparelho físico (preferencialmente um com Android 14+ e um com Android 10–13):
+
+1. Instale o APK, conceda o acesso aos arquivos e a isenção de bateria; confirme o estado em Configurações. Negue/revogue a isenção em outro teste e confirme que o botão permite solicitar novamente sem repetir o pedido automaticamente.
+2. Com o perfil Equilibrado, reproduza por Direct Play e por HLS durante pelo menos 60 minutos com a tela do servidor apagada. Registre eventuais falhas e os logs HTTP; teste também formar uma nova sessão após 30 minutos ocioso.
+3. Repita em Econômico e Desempenho. Em Econômico, a reserva de Wi-Fi pode ser liberada quando não houver sessões recentes, mas a reserva da CPU deve permanecer enquanto o servidor estiver rodando.
+4. Pare o servidor durante uma avaliação de energia ou reinicie várias vezes. Verifique com `adb shell dumpsys power` e `adb shell dumpsys wifi` que os locks Rustyfin não ficam mantidos após a parada e que voltam a ser solicitados ao iniciar.
+5. Teste a proteção térmica em condição controlada, sem aquecer fisicamente o aparelho de propósito: todos os WifiLocks de desempenho devem ser liberados, e os limites térmicos do servidor aplicados. Não confunda a isenção de bateria com uma garantia de Wi-Fi de alto desempenho no Android 14+.
+
+Testes unitários dos perfis: em `packaging/android`, execute `./gradlew :app:testDebugUnitTest` (ou `gradle :app:testDebugUnitTest` se estiver usando Gradle instalado).

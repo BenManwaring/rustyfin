@@ -19,7 +19,8 @@ To run with native performance and without being killed by Android 15/16 power m
 2. **Foreground Service (`mediaPlayback`), states, network and logs**:
    - `RustyfinService` uses `foregroundServiceType="mediaPlayback"` (which is not subject to the 6-hour limit imposed on
      the `dataSync` type on Android 15/16).
-   - Manages `PowerManager.PARTIAL_WAKE_LOCK` (always with a 15-minute safety timeout) and `WifiManager.WIFI_MODE_FULL_LOW_LATENCY` on demand according to the selected power profile (**Eco**, **Balanced**, or **Performance**), releasing locks when idle and triggering automatic thermal throttling on overheating (`>= 45 °C` or `THERMAL_STATUS_SEVERE`).
+   - Holds a `PowerManager.PARTIAL_WAKE_LOCK` in every power profile while the server runs, even when idle, renewing it every 30 s (15-minute safety timeout). **Eco** requests Wi-Fi locks only with recent sessions; **Balanced** and **Performance** request them while running, except without recent sessions when below 20% battery and unplugged. Thermal protection (`>= 45 °C` or `THERMAL_STATUS_SEVERE`) releases Wi-Fi locks and reduces server work, but keeps the CPU lock for reachability. Continuous `WifiManager.MulticastLock` supports UDP `7359` discovery; all locks are released when stopping. Idle power consumption can increase.
+   - Requests `WIFI_MODE_FULL_HIGH_PERF` through Android 13 (API 33, hardware-dependent) and `WIFI_MODE_FULL_LOW_LATENCY` on Android 10+. Android 14+ replaces HIGH_PERF with LOW_LATENCY, which is not effective with the screen off. The battery optimization exemption helps with Doze; the app requests it once automatically and shows its actual status in Settings > Power profile, where users can request it again. This does not guarantee that Wi-Fi power saving is disabled on every device.
    - It explicitly tracks service states (`PARADO`, `INICIANDO`, `ATIVO`, `PARANDO`): it only marks the server as
      **RUNNING** after an HTTP 200 response from `/System/Ping`, and safely supports stopping/canceling during startup.
    - It watches Wi-Fi/Ethernet network changes (`AmbienteServidor` with `ConnectivityManager.NetworkCallback`) to update
@@ -172,3 +173,16 @@ adb push target\aarch64-linux-android\release\rustyfin /data/local/tmp/rustyfin-
 adb shell "chmod +x /data/local/tmp/rustyfin-app/rustyfin"
 adb shell "cd /data/local/tmp/rustyfin-app && RUSTYFIN_DATA_DIR=/data/local/tmp/rustyfin-app/data RUSTYFIN_MEDIA_DIRS=/sdcard/Movies,/sdcard/Download RUSTYFIN_TRICKPLAY=0 ./rustyfin"
 ```
+
+
+### Screen-off playback validation
+
+On physical devices (preferably Android 14+ and Android 10–13):
+
+1. Grant storage access and battery exemption; check its status in Settings. Deny/revoke it in a separate test and verify that the button can request it again without repeated automatic prompts.
+2. In Balanced mode, test Direct Play and HLS for at least 60 minutes with the server screen off. Check HTTP logs on failure; also start a new session after 30 minutes idle.
+3. Repeat in Eco and Performance. The Wi-Fi lock can be released in idle Eco mode, but the CPU lock should stay held while the server is running.
+4. Stop during energy evaluation or repeat restart cycles. Check `adb shell dumpsys power` and `adb shell dumpsys wifi` for Rustyfin locks after stopping and starting again.
+5. Test thermal protection under controlled conditions without deliberately heating the device: performance Wi-Fi locks should be released and server thermal limits applied. Exemption does not guarantee high-performance Wi-Fi on Android 14+.
+
+Profile unit tests: from `packaging/android`, run `./gradlew :app:testDebugUnitTest` (or `gradle :app:testDebugUnitTest` with an installed Gradle).

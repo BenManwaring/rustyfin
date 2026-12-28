@@ -112,19 +112,26 @@
     <string name="mode_eco">Eco</string>
     <string name="mode_balanced">Balanced</string>
     <string name="mode_performance">Performance</string>
-    <string name="mode_eco_desc">Minimal background activity, on-demand CPU/Wi-Fi locks, favors Direct Play.</string>
-    <string name="mode_balanced_desc">15 min background scan, 1 transcode limit, on-demand CPU/Wi-Fi locks.</string>
-    <string name="mode_performance_desc">For plugged-in devices: 5 min scan, up to 2 transcodes, locks kept active.</string>
-    <string name="locks_active">CPU/Wi-Fi locks: Active</string>
-    <string name="locks_idle">CPU/Wi-Fi locks: Idle (power saving)</string>
+    <string name="mode_eco_desc">Minimal background activity, favors Direct Play; Wi-Fi lock only for recent sessions.</string>
+    <string name="mode_balanced_desc">15 min background scan, 1 transcode limit, Wi-Fi lock while running.</string>
+    <string name="mode_performance_desc">For plugged-in devices: 5 min scan, up to 2 transcodes, Wi-Fi lock while running.</string>
+    <string name="locks_status">CPU: %1$s • Wi-Fi: %2$s</string>
+    <string name="lock_requested">Requested</string>
+    <string name="lock_released">Released</string>
+    <string name="battery_exemption_hint">Allow Rustyfin to stay available with the screen off. Battery use may increase; Android and device Wi-Fi restrictions still apply.</string>
+    <string name="battery_exemption_request">Request battery exemption</string>
+    <string name="battery_exemption_granted">Battery optimization exemption: granted</string>
+    <string name="battery_exemption_missing">Battery optimization exemption: not granted</string>
+    <string name="battery_settings_unavailable">Battery optimization settings are unavailable. Check the system battery settings.</string>
+    <string name="log_wifi_acquired">Wi-Fi locks requested</string>
+    <string name="log_wifi_released">Wi-Fi locks released (idle, low battery, thermal protection or server stopped)</string>
+    <string name="log_lock_error">Lock %1$s: %2$s</string>
     <string name="thermal_normal">Thermal protection: Normal</string>
     <string name="thermal_paused">Thermal pause active (heavy tasks throttled)</string>
     <string name="mode_applied">Power profile: %1$s</string>
     <string name="log_mode_applied">Power profile applied: %1$s (scan=%2$ds, transcodes=%3$d)</string>
     <string name="log_thermal_pause">Thermal protection triggered: throttling background tasks</string>
     <string name="log_thermal_resume">Temperature normalized: restoring power profile</string>
-    <string name="log_locks_acquired">CPU/Wi-Fi locks acquired (%1$d active session(s))</string>
-    <string name="log_locks_released">CPU/Wi-Fi locks released (server idle)</string>
 
     <!-- Jellyfin Web, compatibilidade e diagnóstico (0.44.0) -->
     <string name="open_jellyfin_web">Open Jellyfin Web</string>

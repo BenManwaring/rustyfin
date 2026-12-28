@@ -282,9 +282,7 @@ internal class AbaInicio(
                 ModoEnergia.DESEMPENHO -> R.string.mode_performance
             }
         )
-        val locksInfo = getString(
-            if (RustyfinService.locksAtivos) R.string.locks_active else R.string.locks_idle
-        )
+        val locksInfo = RustyfinService.textoLocks(this)
         deviceStatusText.text =
             getString(R.string.device_status_format, bateria, temp, encoder) +
                 "\n" + getString(R.string.mode_applied, modoNome) + " • " + locksInfo
