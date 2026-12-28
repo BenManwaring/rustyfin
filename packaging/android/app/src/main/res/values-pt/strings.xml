@@ -13,6 +13,7 @@
     <string name="no_folder">Sem pasta</string>
     <string name="server_stopped_paren">(servidor parado)</string>
     <string name="server_starting_paren">(iniciando servidor…)</string>
+    <string name="server_recovering_paren">(recuperando servidor…)</string>
     <string name="start_server">Iniciar servidor</string>
     <string name="stop_server">Parar servidor</string>
     <string name="starting_server">Iniciando…</string>
@@ -23,6 +24,7 @@
     <string name="status_running">ATIVO</string>
     <string name="status_starting">INICIANDO</string>
     <string name="status_stopping">PARANDO</string>
+    <string name="status_recovering">RECUPERANDO</string>
     <string name="status_stopped">PARADO</string>
     <string name="url_stopped">http://%1$s:8097 (parado)</string>
     <string name="waiting_startup">Aguardando inicialização…</string>
@@ -170,6 +172,14 @@
     <string name="log_error">ERRO: %1$s</string>
     <string name="log_restarting">Reiniciando Rustyfin…</string>
     <string name="log_stopping">Parando Rustyfin…</string>
+    <string name="log_recovery_termination_failed">Watchdog: não foi possível confirmar o encerramento do processo anterior. Nenhuma nova instância será iniciada.</string>
+    <string name="log_recovery_exhausted">Watchdog: limite de tentativas atingido. Inicie o servidor manualmente.</string>
+    <string name="log_recovery_success">Watchdog: servidor recuperado (tentativa %1$d).</string>
+    <string name="log_recovery_scheduled">Recuperação %1$d/%2$d em %3$d s.</string>
+    <string name="log_recovery_unresponsive">Watchdog: a API local não responde.</string>
+    <string name="log_recovery_ping_failed">Watchdog: falha no ping local (%1$d/%2$d).</string>
+    <string name="log_recovery_start_timeout">Watchdog: o servidor não ficou pronto em %1$d s.</string>
+    <string name="log_recovery_process_lost">Watchdog: processo do Rustyfin não está mais ativo.</string>
     <string name="panel_password_title">Senha do painel</string>
     <string name="panel_password_message">Se o navegador pedir, use qualquer usuário e esta senha:\n\n%1$s</string>
     <string name="panel_password_copy">Copiar e abrir</string>

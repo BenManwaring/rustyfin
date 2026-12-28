@@ -18,7 +18,8 @@ Para rodar com desempenho nativo e sem ser encerrado pelo gerenciamento de energ
    - Mantém o `PowerManager.PARTIAL_WAKE_LOCK` em todos os perfis enquanto o servidor estiver ativo, inclusive ocioso, renovando a cada 30 s (timeout de segurança de 15 min). **Econômico** solicita WifiLocks apenas com sessões recentes; **Equilibrado** e **Desempenho** os mantêm enquanto ativos, exceto sem sessões recentes quando a bateria está abaixo de 20% e fora do carregador. Em superaquecimento (`>= 45 °C` ou `THERMAL_STATUS_SEVERE`), libera os WifiLocks e reduz atividades do servidor, mas mantém a CPU para responder a clientes. O `WifiManager.MulticastLock` permite descoberta UDP `7359` e é liberado junto aos outros locks ao parar o servidor. O consumo em repouso pode aumentar.
    - Solicita `WIFI_MODE_FULL_HIGH_PERF` até Android 13 (API 33, depende do hardware) e `WIFI_MODE_FULL_LOW_LATENCY` a partir do Android 10. No Android 14+ o HIGH_PERF foi substituído por LOW_LATENCY, que não atua com a tela apagada. Isenção de otimização de bateria é relevante para Doze; o app pede uma vez automaticamente e mostra o estado real em Configurações > Perfil de energia, onde também permite solicitar novamente. Essas medidas não garantem Wi-Fi sem economia em todos os aparelhos.
    - Gera e persiste um `RUSTYFIN_SERVER_ID` único por aparelho (e `RUSTYFIN_SERVER_NAME = "Rustyfin Mobile"`) para não conflitar com outros servidores Rustyfin na mesma rede.
-   - Controla explicitamente os estados (`PARADO`, `INICIANDO`, `ATIVO`, `PARANDO`): só marca como **ATIVO** após resposta HTTP 200 em `/System/Ping` e permite parar/cancelar com segurança durante a inicialização.
+   - Controla explicitamente os estados (`PARADO`, `INICIANDO`, `ATIVO`, `RECUPERANDO`, `PARANDO`): só marca como **ATIVO** após resposta HTTP 2xx em `/System/Ping`, com timeout de inicialização de 60 s após lançar o executável. O watchdog verifica a API via loopback a cada 30 s (três falhas consecutivas acionam a recuperação) e também detecta o encerramento do processo nativo independentemente do stdout.
+   - Na recuperação, cancela os monitores antigos, encerra o processo anterior e tenta novamente após 5, 10 e 20 s, no máximo três vezes. O orçamento só volta ao máximo após 5 min de pings saudáveis ou uma partida manual. O botão **Parar servidor** cancela a recuperação e deixa o servidor parado mesmo ao reabrir a interface. Caso o orçamento seja esgotado, é necessário iniciar manualmente. O watchdog usa somente localhost; não tenta recuperar o servidor por uma queda de Wi-Fi nem contornar um encerramento imposto pelo Android.
    - Monitora mudanças de rede Wi-Fi/Ethernet (`AmbienteServidor` com `ConnectivityManager.NetworkCallback`) para atualizar automaticamente o endereço exibido e a notificação sem precisar reiniciar o app.
    - Rotaciona o arquivo de log em disco (`RegistroServidor`: `rustyfin.log` → `rustyfin.log.1`, limite de 512 KB) e mantém as últimas 120 linhas em memória.
 3. **Acesso direto ao armazenamento e bibliotecas independentes**:
@@ -162,3 +163,18 @@ Em um aparelho físico (preferencialmente um com Android 14+ e um com Android 10
 5. Teste a proteção térmica em condição controlada, sem aquecer fisicamente o aparelho de propósito: todos os WifiLocks de desempenho devem ser liberados, e os limites térmicos do servidor aplicados. Não confunda a isenção de bateria com uma garantia de Wi-Fi de alto desempenho no Android 14+.
 
 Testes unitários dos perfis: em `packaging/android`, execute `./gradlew :app:testDebugUnitTest` (ou `gradle :app:testDebugUnitTest` se estiver usando Gradle instalado).
+
+
+### Validação do watchdog
+
+Os testes unitários da política estão em `PoliticaRecuperacaoTest.kt` e podem ser executados com `gradle -p packaging/android :app:testDebugUnitTest`. Eles cobrem falhas consecutivas, backoff, orçamento, estabilização e partida manual.
+
+Em um dispositivo de teste com o APK instalado:
+
+1. Encerre apenas o processo Rust nativo com uma ferramenta de depuração, sem parar o serviço Android. Confirme o estado RECUPERANDO, tentativa em 5 s, retorno a ATIVO e nova reprodução.
+2. Simule a API local sem resposta (mantendo o processo vivo) e confirme que uma ou duas falhas consecutivas não causam reinício; a terceira deve iniciar recuperação. Simule também uma partida cuja API nunca responde: o timeout deve impedir INICIANDO indefinido.
+3. Durante o backoff, pressione **Parar servidor** pela interface ou notificação e aguarde mais de 20 s. Não deve haver nova tentativa; reabrir/recriar a tela também não deve iniciar o servidor. O usuário pode iniciá-lo novamente pelo botão.
+4. Introduza falhas repetidas antes de 5 min de estabilidade: a quarta falha deve esgotar o orçamento e deixar o serviço parado. Confirme que não há dois processos servindo simultaneamente.
+5. Desconecte e reconecte o Wi-Fi mantendo a API local saudável. Não deve haver reinício nativo. Repita a reprodução com a tela apagada para validar junto à política de energia.
+
+O watchdog recupera disponibilidade para novas requisições; não garante retomar automaticamente uma reprodução interrompida. O Android ainda pode encerrar todo o aplicativo, e as restrições de Wi-Fi com a tela apagada continuam aplicáveis.

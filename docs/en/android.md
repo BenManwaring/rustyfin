@@ -21,8 +21,8 @@ To run with native performance and without being killed by Android 15/16 power m
      the `dataSync` type on Android 15/16).
    - Holds a `PowerManager.PARTIAL_WAKE_LOCK` in every power profile while the server runs, even when idle, renewing it every 30 s (15-minute safety timeout). **Eco** requests Wi-Fi locks only with recent sessions; **Balanced** and **Performance** request them while running, except without recent sessions when below 20% battery and unplugged. Thermal protection (`>= 45 °C` or `THERMAL_STATUS_SEVERE`) releases Wi-Fi locks and reduces server work, but keeps the CPU lock for reachability. Continuous `WifiManager.MulticastLock` supports UDP `7359` discovery; all locks are released when stopping. Idle power consumption can increase.
    - Requests `WIFI_MODE_FULL_HIGH_PERF` through Android 13 (API 33, hardware-dependent) and `WIFI_MODE_FULL_LOW_LATENCY` on Android 10+. Android 14+ replaces HIGH_PERF with LOW_LATENCY, which is not effective with the screen off. The battery optimization exemption helps with Doze; the app requests it once automatically and shows its actual status in Settings > Power profile, where users can request it again. This does not guarantee that Wi-Fi power saving is disabled on every device.
-   - It explicitly tracks service states (`PARADO`, `INICIANDO`, `ATIVO`, `PARANDO`): it only marks the server as
-     **RUNNING** after an HTTP 200 response from `/System/Ping`, and safely supports stopping/canceling during startup.
+   - Tracks service states (`PARADO`, `INICIANDO`, `ATIVO`, `RECUPERANDO`, `PARANDO`): announces RUNNING only after a 2xx response from `/System/Ping`, with a 60 s readiness timeout after launching the executable. The watchdog checks loopback every 30 s (three consecutive failures trigger recovery), and detects exits of the native process independently of stdout.
+   - Recovery cancels old monitors, terminates the previous process and retries after 5, 10 and 20 s, at most three times. The retry budget resets only after 5 min of healthy pings or a manual start. **Stop server** cancels recovery and leaves the service stopped when the UI is recreated or reopened. If retries are exhausted, the user must start manually. The watchdog uses localhost only; it neither restarts on Wi-Fi loss alone nor bypasses an Android-imposed stop.
    - It watches Wi-Fi/Ethernet network changes (`AmbienteServidor` with `ConnectivityManager.NetworkCallback`) to update
      the displayed address and notification automatically.
    - It rotates the on-disk log file (`RegistroServidor`: `rustyfin.log` → `rustyfin.log.1`, 512 KB limit) while keeping
@@ -186,3 +186,18 @@ On physical devices (preferably Android 14+ and Android 10–13):
 5. Test thermal protection under controlled conditions without deliberately heating the device: performance Wi-Fi locks should be released and server thermal limits applied. Exemption does not guarantee high-performance Wi-Fi on Android 14+.
 
 Profile unit tests: from `packaging/android`, run `./gradlew :app:testDebugUnitTest` (or `gradle :app:testDebugUnitTest` with an installed Gradle).
+
+
+### Watchdog validation
+
+Run the policy unit tests in `PoliticaRecuperacaoTest.kt` with `gradle -p packaging/android :app:testDebugUnitTest`. They cover consecutive failures, exponential backoff, retry budget, stable recovery and manual start.
+
+On a test device with the APK installed:
+
+1. With a debugging tool, terminate only the native Rust process (not the Android service). Verify RECOVERING, a retry in 5 s, RUNNING, and new playback.
+2. Simulate a live but unresponsive local API; one or two failures must not restart the process, the third should. Also test a process that never becomes ready; the startup timeout must prevent an indefinite STARTING state.
+3. During backoff, press **Stop server** in the app or notification and wait more than 20 s. No new attempt should occur and recreating/reopening the UI must not start it. Manually start again using the button.
+4. Repeat failures before 5 min of stability: the fourth failure should exhaust the retry budget and stop the service. Verify there are no competing native processes.
+5. Disconnect and reconnect Wi-Fi while the local API remains healthy. The native process must not restart. Repeat screen-off playback to validate recovery alongside power management.
+
+Recovery restores availability for new requests; it does not guarantee seamless resumption of an interrupted stream. Android can still stop the whole app and impose screen-off Wi-Fi restrictions.

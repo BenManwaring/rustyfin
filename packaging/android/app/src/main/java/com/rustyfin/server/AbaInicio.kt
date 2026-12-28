@@ -213,7 +213,7 @@ internal class AbaInicio(
         }
         val urlAtual = RustyfinService.currentUrl
         urlText.text = when (estado) {
-            RustyfinService.Estado.ATIVO, RustyfinService.Estado.INICIANDO -> urlAtual
+            RustyfinService.Estado.ATIVO, RustyfinService.Estado.INICIANDO, RustyfinService.Estado.RECUPERANDO -> urlAtual
             RustyfinService.Estado.PARADO, RustyfinService.Estado.PARANDO ->
                 getString(R.string.url_stopped, ip)
         }
@@ -225,7 +225,7 @@ internal class AbaInicio(
                 aplicarEstilo(toggleButton, TelaServidor.Estilo.PRIMARIO)
                 toggleButton.habilitar(true)
             }
-            RustyfinService.Estado.INICIANDO, RustyfinService.Estado.ATIVO -> {
+            RustyfinService.Estado.INICIANDO, RustyfinService.Estado.ATIVO, RustyfinService.Estado.RECUPERANDO -> {
                 toggleButton.text = getString(R.string.stop_server)
                 aplicarEstilo(
                     toggleButton,

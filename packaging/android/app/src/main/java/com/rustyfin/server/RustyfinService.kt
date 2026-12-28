@@ -14,6 +14,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
+import android.os.SystemClock
 import androidx.core.app.NotificationCompat
 import org.json.JSONObject
 import java.io.BufferedReader
@@ -22,18 +23,21 @@ import java.io.InputStreamReader
 import java.net.HttpURLConnection
 import java.net.Inet4Address
 import java.net.NetworkInterface
+import java.net.Proxy
 import java.net.URL
 import java.util.concurrent.TimeUnit
 
 class RustyfinService : Service() {
 
-    enum class Estado { PARADO, INICIANDO, ATIVO, PARANDO }
+    enum class Estado { PARADO, INICIANDO, ATIVO, RECUPERANDO, PARANDO }
 
     private val cicloLock = Any()
     private val avaliacaoEnergiaLock = Any()
     private val principal = Handler(Looper.getMainLooper())
     private var process: Process? = null
     private var geracao: Long = 0L
+    private val politicaRecuperacao = PoliticaRecuperacao()
+    private var recuperacaoPendente: Runnable? = null
     private var wakeLock: PowerManager.WakeLock? = null
     private val wifiLocks = mutableMapOf<Int, WifiManager.WifiLock>()
     private var multicastLock: WifiManager.MulticastLock? = null
@@ -50,6 +54,17 @@ class RustyfinService : Service() {
         }
     }
 
+    private val monitorSaude = object : Runnable {
+        override fun run() {
+            synchronized(cicloLock) {
+                if (estado != Estado.ATIVO) return
+                val atual = geracao
+                val proc = process
+                Thread { verificarSaude(atual, proc) }.start()
+            }
+        }
+    }
+
     companion object {
         const val ACTION_START = "com.rustyfin.server.START"
         const val ACTION_STOP = "com.rustyfin.server.STOP"
@@ -61,6 +76,7 @@ class RustyfinService : Service() {
         const val PORTA = 8097
         const val PREFS_NAME = "rustyfin_prefs"
         const val KEY_MEDIA_DIRS = "media_dirs"
+        private const val KEY_SERVIDOR_DESEJADO = "servidor_desejado"
         const val KEY_SERVER_ID = "server_id"
         const val KEY_MODO_ENERGIA = "modo_energia"
         const val KEY_WEB_DIR = "web_dir"
@@ -68,6 +84,9 @@ class RustyfinService : Service() {
         const val KEY_VIDEO_ENCODER = "video_encoder"
         const val DEFAULT_MEDIA_DIRS = "/sdcard/Movies,/sdcard/Download"
         private const val INTERVALO_ENERGIA_MS = 30_000L
+        private const val INTERVALO_SAUDE_MS = 30_000L
+        private const val TIMEOUT_INICIALIZACAO_MS = 60_000L
+        private const val PING_TIMEOUT_MS = 2_000
         // Timeout de segurança recomendado pelo Android para nunca vazar WakeLock indefinidamente.
         private const val WAKELOCK_TIMEOUT_MS = 15 * 60 * 1000L
 
@@ -131,6 +150,10 @@ class RustyfinService : Service() {
         var onStateChanged: (() -> Unit)? = null
 
         fun getLogs(): String = RegistroServidor.ler()
+
+        fun deveIniciarAutomaticamente(contexto: Context): Boolean =
+            contexto.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getBoolean(KEY_SERVIDOR_DESEJADO, true)
 
         fun lerModoSalvo(contexto: Context): ModoEnergia {
             val prefs = contexto.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -220,7 +243,7 @@ class RustyfinService : Service() {
                 superaquecido = quente
                 if (mudouQuente) {
                     synchronized(cicloLock) {
-                        if (estado == Estado.INICIANDO && quente) atualizarWifiLocks(false)
+                        if ((estado == Estado.INICIANDO || estado == Estado.RECUPERANDO) && quente) atualizarWifiLocks(false)
                     }
                     geracaoEmExecucao()?.let { atual -> Thread { avaliarEnergiaELocks(atual) }.start() }
                 }
@@ -232,9 +255,11 @@ class RustyfinService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> {
+                salvarServidorDesejado(false)
                 pararServidor(encerrarServico = true)
                 return START_NOT_STICKY
             }
+            ACTION_START -> salvarServidorDesejado(true)
             ACTION_APLICAR_MODO -> {
                 val novo = ModoEnergia.deId(intent.getStringExtra(EXTRA_MODO))
                 salvarModo(this, novo)
@@ -249,6 +274,10 @@ class RustyfinService : Service() {
                 return if (estado == Estado.PARADO) START_NOT_STICKY else START_STICKY
             }
             ACTION_RESTART -> {
+                if (!deveIniciarAutomaticamente(this)) {
+                    if (estado == Estado.PARADO) stopSelf(startId)
+                    return START_NOT_STICKY
+                }
                 val geracaoEsperada = synchronized(cicloLock) {
                     if (estado == Estado.PARANDO) return START_STICKY
                     geracao
@@ -263,6 +292,10 @@ class RustyfinService : Service() {
             }
         }
 
+        if (!deveIniciarAutomaticamente(this)) {
+            if (estado == Estado.PARADO) stopSelf(startId)
+            return START_NOT_STICKY
+        }
         val deveIniciar = synchronized(cicloLock) {
             estado == Estado.PARADO
         }
@@ -273,6 +306,11 @@ class RustyfinService : Service() {
             iniciarServidor(ip)
         }
         return START_STICKY
+    }
+
+    private fun salvarServidorDesejado(desejado: Boolean) {
+        getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+            .putBoolean(KEY_SERVIDOR_DESEJADO, desejado).apply()
     }
 
     private fun aoMudarIp(novoIp: String) {
@@ -319,13 +357,24 @@ class RustyfinService : Service() {
         }
     }
 
-    private fun iniciarServidor(ip: String, geracaoEsperada: Long? = null) {
+    private fun iniciarServidor(ip: String, geracaoEsperada: Long? = null, recuperacao: Boolean = false) {
         val minhaGeracao: Long
         synchronized(cicloLock) {
-            if (estado != Estado.PARADO || (geracaoEsperada != null && geracao != geracaoEsperada)) return
+            val estadoEsperado = if (recuperacao) Estado.RECUPERANDO else Estado.PARADO
+            if (estado != estadoEsperado || (geracaoEsperada != null && geracao != geracaoEsperada)) return
+            // Nunca inicie um segundo executável sobre um processo que não conseguimos encerrar.
+            if (process?.isAlive == true) {
+                registrarLog(getString(R.string.log_recovery_termination_failed))
+                finalizarGeracao(geracao, encerrarServico = true)
+                return
+            }
+            process = null
+            recuperacaoPendente = null
+            if (!recuperacao) politicaRecuperacao.reiniciar()
             geracao++
             minhaGeracao = geracao
             estado = Estado.INICIANDO
+            if (recuperacao) atualizarNotificacao(getString(R.string.starting_server))
             // Aquisição e mudança de estado são atômicas em relação a stop/restart.
             renovarCpuLock()
             atualizarWifiLocks(!superaquecido)
@@ -340,22 +389,23 @@ class RustyfinService : Service() {
             return
         }
 
-        val dataDir = File(filesDir, "data").apply { mkdirs() }
-        val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val mediaDirs = prefs.getString(KEY_MEDIA_DIRS, DEFAULT_MEDIA_DIRS) ?: DEFAULT_MEDIA_DIRS
-        val serverId = prefs.getString(KEY_SERVER_ID, null) ?: java.util.UUID.randomUUID().toString()
-            .replace("-", "")
-            .also { prefs.edit().putString(KEY_SERVER_ID, it).apply() }
-        val modo = modoEnergia
-
         Thread {
-            var proc: Process? = null
+            var motivo = getString(R.string.log_recovery_process_lost)
             try {
                 if (!geracaoAtiva(minhaGeracao)) return@Thread
+                val dataDir = File(filesDir, "data").apply { mkdirs() }
+                val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                val mediaDirs = prefs.getString(KEY_MEDIA_DIRS, DEFAULT_MEDIA_DIRS) ?: DEFAULT_MEDIA_DIRS
+                val serverId = prefs.getString(KEY_SERVER_ID, null) ?: java.util.UUID.randomUUID().toString()
+                    .replace("-", "")
+                    .also { prefs.edit().putString(KEY_SERVER_ID, it).apply() }
+                val modo = modoEnergia
 
                 val ffmpegBin = File(applicationInfo.nativeLibraryDir, "libffmpeg.so")
                 var ffmpegTest = "missing"
-                if (ffmpegBin.exists()) {
+                if (ffmpegBin.exists() && recuperacao) {
+                    ffmpegTest = "libx264=not-repeated"
+                } else if (ffmpegBin.exists()) {
                     ffmpegTest = try {
                         // -version pode funcionar mesmo sem o encoder de fallback.
                         val tpb = ProcessBuilder(
@@ -423,68 +473,75 @@ class RustyfinService : Service() {
                     env["RUSTYFIN_FFPROBE"] = ffprobeBin.absolutePath
                 }
 
-                val iniciado = pb.start()
-                val abortado = synchronized(cicloLock) {
-                    if (geracao != minhaGeracao) {
-                        true
-                    } else {
-                        process = iniciado
-                        false
-                    }
+                val iniciado = synchronized(cicloLock) {
+                    // O lançamento e o registro do processo são atômicos em relação ao stop.
+                    if (geracao != minhaGeracao || estado != Estado.INICIANDO) return@Thread
+                    pb.start().also { process = it }
                 }
-                if (abortado) {
-                    encerrarProcesso(iniciado)
-                    return@Thread
-                }
-                proc = iniciado
 
-                // Aguarda resposta real da API antes de anunciar o servidor como ATIVO.
+                // A leitura do stdout não pode atrasar a detecção do encerramento do processo.
+                Thread {
+                    try {
+                        BufferedReader(InputStreamReader(iniciado.inputStream)).use { reader ->
+                            var line: String?
+                            while (reader.readLine().also { line = it } != null) {
+                                if (!geracaoAtiva(minhaGeracao)) break
+                                line?.let { registrarLog(it) }
+                            }
+                        }
+                    } catch (_: Exception) {
+                        // O pipe fecha normalmente quando o processo é encerrado.
+                    }
+                }.apply {
+                    name = "Rustyfin-stdout-$minhaGeracao"
+                    isDaemon = true
+                }.start()
+
                 Thread { aguardarProntidao(iniciado, minhaGeracao) }.start()
-
-                BufferedReader(InputStreamReader(iniciado.inputStream)).use { reader ->
-                    var line: String?
-                    while (reader.readLine().also { line = it } != null) {
-                        line?.let { registrarLog(it) }
-                    }
-                }
-
                 val code = iniciado.waitFor()
-                registrarLog(getString(R.string.log_exited, code))
+                motivo = getString(R.string.log_exited, code)
             } catch (e: Exception) {
-                registrarLog(getString(R.string.log_error, e.message ?: e.toString()))
+                motivo = getString(R.string.log_error, e.message ?: e.toString())
             } finally {
-                if (proc != null) {
-                    synchronized(cicloLock) {
-                        if (process === proc) process = null
-                    }
-                }
-                finalizarGeracao(minhaGeracao, encerrarServico = true)
+                // O encerramento intencional já invalidou a geração; não deve disparar recuperação.
+                solicitarRecuperacao(minhaGeracao, motivo)
             }
         }.start()
     }
 
+    private fun pingLocal(timeoutMs: Int): Boolean = try {
+        val conn = (URL("${PainelLocal.LOCAL}/System/Ping").openConnection(Proxy.NO_PROXY) as HttpURLConnection)
+        try {
+            conn.requestMethod = "GET"
+            conn.connectTimeout = timeoutMs
+            conn.readTimeout = timeoutMs
+            conn.instanceFollowRedirects = false
+            conn.responseCode in 200..299
+        } finally {
+            conn.disconnect()
+        }
+    } catch (_: Exception) {
+        false
+    }
+
     private fun aguardarProntidao(proc: Process, minhaGeracao: Long) {
-        val pingUrl = URL("${PainelLocal.LOCAL}/System/Ping")
-        for (tentativa in 0 until 60) {
-            if (!geracaoAtiva(minhaGeracao) || !proc.isAlive) return
-            val respondeu = try {
-                val conn = (pingUrl.openConnection() as HttpURLConnection).apply {
-                    requestMethod = "GET"
-                    connectTimeout = 800
-                    readTimeout = 800
-                }
-                try {
-                    conn.responseCode in 200..299
-                } finally {
-                    conn.disconnect()
-                }
-            } catch (_: Exception) {
-                false
-            }
-            if (respondeu) {
+        val limite = SystemClock.elapsedRealtime() + TIMEOUT_INICIALIZACAO_MS
+        while (SystemClock.elapsedRealtime() < limite) {
+            if (!geracaoAtiva(minhaGeracao)) return
+            if (!proc.isAlive) return // A thread de waitFor já trata a saída.
+            if (pingLocal(timeoutMs = 800)) {
                 val ativou = synchronized(cicloLock) {
-                    if (geracao == minhaGeracao && estado == Estado.INICIANDO) {
+                    if (geracao == minhaGeracao && estado == Estado.INICIANDO && process === proc && proc.isAlive) {
                         estado = Estado.ATIVO
+                        if (politicaRecuperacao.tentativasUsadas > 0) {
+                            registrarLog(getString(R.string.log_recovery_success, politicaRecuperacao.tentativasUsadas))
+                        }
+                        politicaRecuperacao.pronto(SystemClock.elapsedRealtime())
+                        atualizarNotificacao(textoNotificacaoAtiva())
+                        principal.removeCallbacks(monitorSaude)
+                        principal.postDelayed(monitorSaude, INTERVALO_SAUDE_MS)
+                        principal.removeCallbacks(monitorEnergia)
+                        principal.postDelayed(monitorEnergia, INTERVALO_ENERGIA_MS)
                         true
                     } else {
                         false
@@ -492,15 +549,9 @@ class RustyfinService : Service() {
                 }
                 if (ativou) {
                     registrarLog(getString(R.string.log_ready, currentUrl))
-                    aplicarConfiguracaoNoServidor(modoEnergia, forcarTermico = superaquecido)
-                    avaliarEnergiaELocks(minhaGeracao)
-                    synchronized(cicloLock) {
-                        if (geracao != minhaGeracao || estado != Estado.ATIVO) return
-                        atualizarNotificacao(textoNotificacaoAtiva())
-                        principal.removeCallbacks(monitorEnergia)
-                        principal.postDelayed(monitorEnergia, INTERVALO_ENERGIA_MS)
-                    }
                     notificarEstado()
+                    if (geracaoAtiva(minhaGeracao)) aplicarConfiguracaoNoServidor(modoEnergia, forcarTermico = superaquecido)
+                    avaliarEnergiaELocks(minhaGeracao)
                 }
                 return
             }
@@ -510,6 +561,94 @@ class RustyfinService : Service() {
                 return
             }
         }
+        solicitarRecuperacao(minhaGeracao, getString(R.string.log_recovery_start_timeout, TIMEOUT_INICIALIZACAO_MS / 1000L))
+    }
+
+    /** Verifica somente loopback: queda de Wi-Fi não é falha do processo Rust. */
+    private fun verificarSaude(minhaGeracao: Long, proc: Process?) {
+        if (!geracaoAtiva(minhaGeracao)) return
+        val respondeu = proc?.isAlive == true && pingLocal(PING_TIMEOUT_MS)
+        val motivo = synchronized(cicloLock) {
+            if (geracao != minhaGeracao || estado != Estado.ATIVO || process !== proc) return
+            if (proc?.isAlive != true) {
+                getString(R.string.log_recovery_process_lost)
+            } else {
+                val recuperar = politicaRecuperacao.registrarPing(respondeu, SystemClock.elapsedRealtime())
+                if (!respondeu) registrarLog(getString(
+                    R.string.log_recovery_ping_failed,
+                    politicaRecuperacao.falhasConsecutivas,
+                    PoliticaRecuperacao.MAX_FALHAS_PING
+                ))
+                if (recuperar) {
+                    getString(R.string.log_recovery_unresponsive)
+                } else {
+                    // Só um ping em andamento por geração; o próximo é agendado ao concluir.
+                    principal.postDelayed(monitorSaude, INTERVALO_SAUDE_MS)
+                    null
+                }
+            }
+        }
+        if (motivo != null) solicitarRecuperacao(minhaGeracao, motivo)
+    }
+
+    private fun cancelarMonitores() {
+        principal.removeCallbacks(monitorEnergia)
+        principal.removeCallbacks(monitorSaude)
+        recuperacaoPendente?.let { principal.removeCallbacks(it) }
+        recuperacaoPendente = null
+    }
+
+    /** O primeiro detector que invalidar a geração ganha; os demais não reiniciam novamente. */
+    private fun solicitarRecuperacao(minhaGeracao: Long, motivo: String) {
+        val proc: Process?
+        val geracaoRecuperacao: Long
+        val atraso: Long?
+        synchronized(cicloLock) {
+            if (geracao != minhaGeracao || (estado != Estado.ATIVO && estado != Estado.INICIANDO)) return
+            cancelarMonitores()
+            registrarLog(motivo)
+            geracao++
+            geracaoRecuperacao = geracao
+            proc = process
+            estado = Estado.RECUPERANDO
+            sessoesRecentes = 0
+            pausaTermicaAtiva = false
+            renovarCpuLock()
+            atualizarWifiLocks(modoEnergia.manterWifi(0, superaquecido, bateriaBaixa()))
+            atraso = politicaRecuperacao.proximoAtrasoMs()
+            if (atraso != null) {
+                val mensagem = getString(
+                    R.string.log_recovery_scheduled,
+                    politicaRecuperacao.tentativasUsadas,
+                    PoliticaRecuperacao.MAX_TENTATIVAS,
+                    atraso / 1000L
+                )
+                registrarLog(mensagem)
+                atualizarNotificacao(mensagem)
+            } else {
+                registrarLog(getString(R.string.log_recovery_exhausted))
+                atualizarNotificacao(getString(R.string.stopping_server))
+            }
+        }
+        notificarEstado()
+        Thread {
+            val terminou = proc == null || encerrarProcesso(proc)
+            synchronized(cicloLock) {
+                // Mantenha process até a confirmação de saída, inclusive durante uma parada manual.
+                if (terminou && process === proc) process = null
+                if (geracao != geracaoRecuperacao || estado != Estado.RECUPERANDO) return@Thread
+                if (!terminou || atraso == null) {
+                    if (!terminou) registrarLog(getString(R.string.log_recovery_termination_failed))
+                    finalizarGeracao(geracaoRecuperacao, encerrarServico = true)
+                    return@Thread
+                }
+                val tarefa = Runnable {
+                    iniciarServidor(currentIp.ifBlank { detectLanIp() }, geracaoRecuperacao, recuperacao = true)
+                }
+                recuperacaoPendente = tarefa
+                principal.postDelayed(tarefa, atraso)
+            }
+        }.start()
     }
 
     /** Aplica limites do perfil ativo (ou pausa térmica) diretamente na API local sem reiniciar o servidor. */
@@ -586,7 +725,7 @@ class RustyfinService : Service() {
     }
 
     private fun geracaoAtiva(minhaGeracao: Long): Boolean = synchronized(cicloLock) {
-        geracao == minhaGeracao && estado != Estado.PARANDO && estado != Estado.PARADO
+        geracao == minhaGeracao && (estado == Estado.ATIVO || estado == Estado.INICIANDO)
     }
 
     private fun finalizarGeracao(minhaGeracao: Long, encerrarServico: Boolean) {
@@ -594,10 +733,12 @@ class RustyfinService : Service() {
             if (geracao != minhaGeracao) {
                 false
             } else {
+                geracao++
                 estado = Estado.PARADO
-                principal.removeCallbacks(monitorEnergia)
+                cancelarMonitores()
                 limparEnergia()
                 if (encerrarServico) {
+                    salvarServidorDesejado(false)
                     stopForeground(STOP_FOREGROUND_REMOVE)
                     stopSelf()
                 }
@@ -612,20 +753,23 @@ class RustyfinService : Service() {
         val geracaoParada: Long
         synchronized(cicloLock) {
             if (estado == Estado.PARANDO || geracao != geracaoEsperada) return null
-            principal.removeCallbacks(monitorEnergia)
+            cancelarMonitores()
             geracao++
             geracaoParada = geracao
             proc = process
-            process = null
             estado = Estado.PARANDO
         }
         notificarEstado()
-        if (proc != null) {
-            registrarLog(getString(R.string.log_restarting))
-            encerrarProcesso(proc)
-        }
+        if (proc != null) registrarLog(getString(R.string.log_restarting))
+        val terminou = proc == null || encerrarProcesso(proc)
         synchronized(cicloLock) {
+            if (terminou && process === proc) process = null
             if (geracao != geracaoParada || estado != Estado.PARANDO) return null
+            if (!terminou) {
+                registrarLog(getString(R.string.log_recovery_termination_failed))
+                finalizarGeracao(geracaoParada, encerrarServico = true)
+                return null
+            }
             limparEnergia()
             estado = Estado.PARADO
         }
@@ -638,11 +782,10 @@ class RustyfinService : Service() {
         val tinhaAtividade: Boolean
         val geracaoParada: Long
         synchronized(cicloLock) {
-            principal.removeCallbacks(monitorEnergia)
+            cancelarMonitores()
             geracao++
             geracaoParada = geracao
             proc = process
-            process = null
             tinhaAtividade = estado != Estado.PARADO
             estado = Estado.PARANDO
         }
@@ -652,31 +795,28 @@ class RustyfinService : Service() {
             notificarEstado()
         }
         Thread {
-            if (proc != null) encerrarProcesso(proc)
+            val terminou = proc == null || encerrarProcesso(proc)
             synchronized(cicloLock) {
-                // Não limpe locks de uma geração que nasceu depois desta parada.
+                if (terminou && process === proc) process = null
                 if (geracao != geracaoParada || estado != Estado.PARANDO) return@Thread
-                limparEnergia()
-                estado = Estado.PARADO
-                if (encerrarServico) {
-                    stopForeground(STOP_FOREGROUND_REMOVE)
-                    stopSelf()
-                }
+                if (!terminou) registrarLog(getString(R.string.log_recovery_termination_failed))
+                finalizarGeracao(geracaoParada, encerrarServico)
             }
-            notificarEstado()
         }.start()
     }
 
-    private fun encerrarProcesso(proc: Process) {
-        proc.destroy()
+    /** Confirma a morte do processo antes de permitir outra tentativa de inicialização. */
+    private fun encerrarProcesso(proc: Process): Boolean {
+        if (!proc.isAlive) return true
         try {
-            if (!proc.waitFor(2, TimeUnit.SECONDS)) {
-                proc.destroyForcibly()
-                proc.waitFor(1, TimeUnit.SECONDS)
-            }
-        } catch (_: Exception) {
+            proc.destroy()
+            if (proc.waitFor(2, TimeUnit.SECONDS)) return true
+        } catch (_: Exception) {}
+        try {
             proc.destroyForcibly()
-        }
+            if (proc.waitFor(2, TimeUnit.SECONDS)) return true
+        } catch (_: Exception) {}
+        return !proc.isAlive
     }
 
     // Chamadas abaixo devem ocorrer exclusivamente sob cicloLock.
@@ -811,12 +951,12 @@ class RustyfinService : Service() {
     }
 
     override fun onDestroy() {
-        principal.removeCallbacks(monitorEnergia)
         ambiente?.encerrar()
         ambiente = null
         val proc = synchronized(cicloLock) {
             geracao++
             estado = Estado.PARADO
+            cancelarMonitores()
             limparEnergia()
             process.also { process = null }
         }

@@ -274,7 +274,9 @@ class MainActivity : TelaServidor() {
         animarEntrada(listOf(cabecalho, scrollConteudo))
         requestNotificationPermissionIfNeeded()
 
-        if (temAcessoAosArquivos() && RustyfinService.estado == RustyfinService.Estado.PARADO) {
+        if (temAcessoAosArquivos() && RustyfinService.estado == RustyfinService.Estado.PARADO &&
+            RustyfinService.deveIniciarAutomaticamente(this)
+        ) {
             val startIntent = Intent(this, RustyfinService::class.java).apply {
                 action = RustyfinService.ACTION_START
             }
@@ -308,7 +310,7 @@ class MainActivity : TelaServidor() {
     private fun alternarServidor() {
         val intent = Intent(this, RustyfinService::class.java)
         when (RustyfinService.estado) {
-            RustyfinService.Estado.ATIVO, RustyfinService.Estado.INICIANDO -> {
+            RustyfinService.Estado.ATIVO, RustyfinService.Estado.INICIANDO, RustyfinService.Estado.RECUPERANDO -> {
                 intent.action = RustyfinService.ACTION_STOP
                 startService(intent)
             }
@@ -522,9 +524,12 @@ class MainActivity : TelaServidor() {
                 refreshUi()
                 return
             }
-            RustyfinService.Estado.INICIANDO -> {
+            RustyfinService.Estado.INICIANDO, RustyfinService.Estado.RECUPERANDO -> {
                 limparCache()
-                val msg = getString(R.string.server_starting_paren)
+                val msg = getString(
+                    if (RustyfinService.estado == RustyfinService.Estado.RECUPERANDO)
+                        R.string.server_recovering_paren else R.string.server_starting_paren
+                )
                 abaBibliotecas.mostrarAviso(msg)
                 abaSessoes.mostrarAviso(msg)
                 refreshUi()
@@ -647,11 +652,12 @@ class MainActivity : TelaServidor() {
         }
     }
 
-    /** Selo de status no cabeçalho e pulso do ponto, refletindo os 4 estados do serviço. */
+    /** Selo de status no cabeçalho e pulso do ponto, refletindo os estados do serviço. */
     private fun mostrarEstadoCabecalho(estado: RustyfinService.Estado, animar: Boolean) {
         val (corHex, fundoHex, rotuloRes, pulsar) = when (estado) {
             RustyfinService.Estado.ATIVO -> Quad(VERDE, "#0F2A1B", R.string.status_running, true)
             RustyfinService.Estado.INICIANDO -> Quad(AMBAR, "#2A1E0A", R.string.status_starting, true)
+            RustyfinService.Estado.RECUPERANDO -> Quad(AMBAR, "#2A1E0A", R.string.status_recovering, true)
             RustyfinService.Estado.PARANDO -> Quad(AMBAR, "#2A1E0A", R.string.status_stopping, false)
             RustyfinService.Estado.PARADO -> Quad(VERMELHO, "#2A1215", R.string.status_stopped, false)
         }

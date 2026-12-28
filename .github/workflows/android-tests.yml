@@ -1,0 +1,40 @@
+name: Android tests
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'packaging/android/**'
+      - '.github/workflows/android-tests.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'packaging/android/**'
+      - '.github/workflows/android-tests.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: 8.14.9
+      - name: Instala Android SDK
+        run: |
+          SDK_MGR="$(command -v sdkmanager || echo "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager")"
+          yes | "$SDK_MGR" --licenses > /dev/null 2>&1 || true
+          "$SDK_MGR" "platforms;android-36" "build-tools;35.0.0"
+          echo "sdk.dir=$ANDROID_HOME" > packaging/android/local.properties
+      - name: Compila código Android e executa testes unitários
+        run: gradle -p packaging/android :app:testDebugUnitTest --no-daemon

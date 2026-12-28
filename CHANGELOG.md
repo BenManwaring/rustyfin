@@ -3,6 +3,14 @@
 Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/);
 versionamento [SemVer](https://semver.org/lang/pt-BR/) (na série 0.x, mudanças incompatíveis sobem o MINOR).
 
+## [Não lançado]
+
+### Adicionado
+- **Watchdog Android:** detecta saídas inesperadas do executável nativo e verifica `/System/Ping` via loopback a cada 30 s. Três falhas consecutivas de ping ou um timeout de inicialização de 60 s acionam uma recuperação limitada a três tentativas (5, 10 e 20 s de backoff); o orçamento só volta ao máximo após 5 min saudáveis. O estado **RECUPERANDO**, a notificação e o log informam as tentativas. Queda do Wi-Fi por si só não reinicia o servidor.
+
+### Corrigido
+- **Encerramento Android:** cancela monitores e recuperações da geração anterior antes de parar/reiniciar, confirma a saída do processo antes de lançar outro e não reativa o servidor ao recriar a tela depois de uma parada manual ou esgotamento das tentativas. Sem novas permissões ou mudanças na estratégia de energia da 0.48.2.
+
 ## [0.48.2] - 2026-12-27
 
 ### Corrigido

@@ -306,7 +306,7 @@ jobs:
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           echo "sdk.dir=$ANDROID_HOME" > packaging/android/local.properties
-          gradle -p packaging/android assembleDebug --no-daemon
+          gradle -p packaging/android :app:testDebugUnitTest assembleDebug --no-daemon
           APK="rustyfin-${TAG}-android-arm64.apk"
           cp packaging/android/app/build/outputs/apk/debug/app-debug.apk "$APK"
           # Confere os bytes que o APK realmente leva, não apenas a saída do compilador.
