@@ -6,6 +6,11 @@ For more detail, raise the log level: `RUST_LOG=rustyfin=debug` (with Docker, in
 read it with `docker compose logs -f`. Server messages are in English; `RUSTYFIN_LANG=pt-BR` switches them to
 Portuguese.
 
+Since version 0.48.1, INFO logs record the method, path (without query) and `Range` header
+(`-` when missing or not valid as text), both when the request starts and when the response starts.
+The response log also includes status and latency until the response headers. This latency does not measure
+body transfer or confirm that the client received all bytes. Authentication headers are not logged by this layer.
+
 ## The app cannot find the server
 
 | Symptom | Likely cause and solution |
@@ -37,6 +42,14 @@ Portuguese.
 | I lost progress after changing folders | Progress is per item. An unavailable folder does **not** wipe the catalog; if the file really disappeared, the item is removed |
 
 ## Playback
+
+### Playback interruption with an Android server
+
+If a movie stalls when the server phone's screen turns off, repeat the test with the charger connected, the
+screen on and Rustyfin in the foreground. On Android 10+, the low-latency Wi-Fi lock depends on the screen
+being on and the app being in the foreground. A difference between tests suggests power saving but does not
+confirm the cause. Compare session progress logs with requests for `.m3u8` playlists, HLS segments and
+requests with `Range` (Direct Play). Include log excerpts before and after the interruption when reporting it.
 
 | Symptom | Solution |
 |---|---|

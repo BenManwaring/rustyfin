@@ -24,7 +24,7 @@ Para as configurações que existem nos dois lugares, **o valor salvo no painel 
 | `RUSTYFIN_WEB_DIR` | vazio | Pasta contendo a distribuição do `jellyfin-web`. Quando definida, o servidor serve a interface em `/web/` e redireciona `/` para ela. No Docker, monte a pasta no container e informe o caminho interno |
 | `RUSTYFIN_JELLYFIN_VERSION` | `10.9.0` sem interface web ou `10.10.0` com ela | Versão da API anunciada aos apps em `/System/Info/Public` e `/System/Info` |
 | `RUSTYFIN_LANG` | `en` | Idioma das mensagens do servidor (logs, erros da API, bandeja): `en` ou `pt-BR`. O idioma do sistema não conta. **Para português, defina `RUSTYFIN_LANG=pt-BR`** (no `.env` do Docker ou no `rustyfin.env`) |
-| `RUST_LOG` | `rustyfin=info,tower_http=debug` | Nível dos logs |
+| `RUST_LOG` | `rustyfin=info,tower_http=debug` | Nível dos logs. Em INFO, registra método, caminho sem query, `Range`, status e latência até os cabeçalhos da resposta HTTP |
 
 ### Jellyfin Web
 

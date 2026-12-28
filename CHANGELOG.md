@@ -3,6 +3,11 @@
 Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/);
 versionamento [SemVer](https://semver.org/lang/pt-BR/) (na série 0.x, mudanças incompatíveis sobem o MINOR).
 
+## [0.48.1] - 2026-12-27
+
+### Corrigido
+- **Diagnóstico HTTP/HLS:** método, caminho sem query e cabeçalho `Range` aparecem nos logs em INFO no início da requisição e da resposta. A resposta inclui status e latência até os cabeçalhos (não o tempo total do streaming). Isso ajuda a investigar interrupções de Direct Play e HLS sem registrar tokens da query string. Não altera a reprodução ou os locks de Wi-Fi.
+
 ## [0.48.0] - 2026-12-26
 
 ### Segurança

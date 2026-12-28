@@ -24,7 +24,7 @@ For settings that exist in both places, **the value saved in the panel wins** ov
 | `RUSTYFIN_WEB_DIR` | empty | Folder containing the `jellyfin-web` distribution. When set, the server serves the frontend at `/web/` and redirects `/` to it. With Docker, mount the folder in the container and set its internal path |
 | `RUSTYFIN_JELLYFIN_VERSION` | `10.9.0` without the web UI or `10.10.0` with it | API version reported to clients by `/System/Info/Public` and `/System/Info` |
 | `RUSTYFIN_LANG` | `en` | Language of server messages (logs, API errors, tray): `en` or `pt-BR`. The system language is not used |
-| `RUST_LOG` | `rustyfin=info,tower_http=debug` | Log level |
+| `RUST_LOG` | `rustyfin=info,tower_http=debug` | Log level. At INFO, logs the method, path without query, `Range`, status and latency until HTTP response headers |
 
 ### Jellyfin Web
 

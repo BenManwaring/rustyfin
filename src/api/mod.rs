@@ -34,6 +34,16 @@ use std::sync::Arc;
 use tower::ServiceExt;
 use tower_http::{cors::CorsLayer, services::ServeDir, trace::TraceLayer};
 
+// O caminho sem query evita registrar credenciais como `api_key`.
+fn dados_log_requisicao(req: &axum::http::Request<Body>) -> (&str, &str) {
+    let range = req
+        .headers()
+        .get(axum::http::header::RANGE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("-");
+    (req.uri().path(), range)
+}
+
 pub fn build_router(config: Arc<AppConfig>, pool: DbPool, scan: crate::library::ScanTrigger) -> Router {
     let app_state_tuple = (config.clone(), pool.clone());
 
@@ -191,11 +201,33 @@ pub fn build_router(config: Arc<AppConfig>, pool: DbPool, scan: crate::library::
         .layer(axum::middleware::from_fn(idioma_pedido))
         // Allow permissive CORS for web clients and cross-origin mobile apps
         .layer(CorsLayer::permissive())
-        // Log por requisição (nível DEBUG): RUST_LOG=tower_http=debug
-        // Só método e caminho: a URL completa pode conter `api_key=` (credencial) e iria para os logs.
-        .layer(TraceLayer::new_for_http().make_span_with(|req: &axum::http::Request<axum::body::Body>| {
-            tracing::debug_span!("request", method = %req.method(), path = %req.uri().path())
-        }))
+        // Span e eventos em INFO, inclusive com RUST_LOG=rustyfin=info.
+        // Nunca registrar query string nem cabeçalhos de autenticação.
+        .layer(
+            TraceLayer::new_for_http()
+                .make_span_with(|req: &axum::http::Request<Body>| {
+                    let (path, range) = dados_log_requisicao(req);
+                    tracing::info_span!("request", method = %req.method(), path, range)
+                })
+                .on_request(|_: &axum::http::Request<Body>, _: &tracing::Span| {
+                    tracing::info!(
+                        "{}",
+                        crate::t!("Requisição HTTP recebida", "HTTP request started"),
+                    );
+                })
+                .on_response(
+                    |res: &axum::http::Response<Body>,
+                     latencia: std::time::Duration,
+                     _: &tracing::Span| {
+                        tracing::info!(
+                            status = res.status().as_u16(),
+                            latency_ms = %latencia.as_millis(),
+                            "{}",
+                            crate::t!("Resposta HTTP iniciada", "HTTP response started"),
+                        );
+                    },
+                ),
+        )
         // A camada mais externa: antes de qualquer regra de "rede local", troca o endereço da conexão pelo do cliente real
         // (atrás de um proxy reverso a conexão sempre vem do proxy).
         .layer(from_fn_with_state(Arc::<[crate::proxy::Rede]>::from(config.trusted_proxies.clone()), crate::proxy::resolver_cliente));
@@ -341,7 +373,24 @@ async fn idioma_pedido(
 
 #[cfg(test)]
 mod tests {
-    use super::canonicalizar_path;
+    use super::{Body, canonicalizar_path, dados_log_requisicao};
+    use axum::http::{HeaderValue, Request, header::RANGE};
+
+    #[test]
+    fn log_requisicao_omite_query_e_registra_range() {
+        let mut req = Request::builder()
+            .uri("/Videos/abc/stream?api_key=segredo")
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(dados_log_requisicao(&req), ("/Videos/abc/stream", "-"));
+
+        req.headers_mut().insert(RANGE, HeaderValue::from_static("bytes=100-200"));
+        assert_eq!(dados_log_requisicao(&req), ("/Videos/abc/stream", "bytes=100-200"));
+
+        req.headers_mut()
+            .insert(RANGE, HeaderValue::from_bytes(b"\xff").unwrap());
+        assert_eq!(dados_log_requisicao(&req), ("/Videos/abc/stream", "-"));
+    }
 
     #[test]
     fn canonicalizacao_preserva_parametros_dinamicos_e_query_nao_participa() {

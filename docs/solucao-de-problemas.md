@@ -5,6 +5,11 @@
 Para ver mais detalhes, aumente o nível de log: `RUST_LOG=rustyfin=debug` (no Docker, em `environment` do compose) e
 leia com `docker compose logs -f`.
 
+Desde a versão 0.48.1, os logs em INFO registram o método, caminho (sem query) e o cabeçalho `Range`
+(`-` quando ausente ou inválido para texto), tanto no início da requisição quanto no início da resposta,
+que também inclui o status e a latência até os cabeçalhos. Essa latência não mede a transferência do corpo
+nem confirma que o cliente recebeu todos os bytes. Os cabeçalhos de autenticação não são registrados nessa camada.
+
 ## O app não encontra o servidor
 
 | Sintoma | Causa provável e solução |
@@ -36,6 +41,14 @@ leia com `docker compose logs -f`.
 | Perdi o progresso depois de mexer nas pastas | O progresso é por item. Uma pasta indisponível **não** apaga o catálogo; se o arquivo realmente sumiu, o item é removido |
 
 ## Reprodução
+
+### Interrupção de reprodução com servidor Android
+
+Se o filme travar quando a tela do celular servidor apaga, repita o teste com o carregador conectado, a tela
+ligada e o Rustyfin em primeiro plano. No Android 10+, o lock Wi-Fi de baixa latência depende da tela ligada
+e do app em primeiro plano. Uma diferença entre os testes sugere economia de energia, mas não confirma a causa.
+Compare os logs de progresso da sessão com as requisições às playlists `.m3u8`, segmentos HLS e pedidos
+com `Range` (Direct Play). Inclua o trecho anterior e posterior à interrupção ao relatar a falha.
 
 | Sintoma | Solução |
 |---|---|
