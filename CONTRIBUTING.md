@@ -61,15 +61,18 @@ cargo test --locked
 
 ## Versões
 
-Agrupe as mudanças da versão no [changelog](CHANGELOG.md), atualize a versão do
-pacote em `Cargo.toml` e `Cargo.lock` e crie uma tag anotada `vX.Y.Z` no commit da versão
-(`git push origin vX.Y.Z`). Em seguida, dispare o workflow de release manualmente no GitHub
-(**Actions → Release → Run workflow**): ele identifica automaticamente a última tag `v*`,
-compila os pacotes e publica a release (sem sobrescrever nem recriar uma release que já exista).
-Como alternativa à criação manual da tag, informe a versão no campo `tag` e o SHA completo da
-`main` em `expected_commit`, e habilite `create_tag` no workflow Release. A tag anotada só é criada
-depois dos builds selecionados passarem; tags existentes nunca são sobrescritas. Desmarque
-`publish_release` para validar os artefatos de CI antes de publicá-los.
+Agrupe as mudanças no [changelog](CHANGELOG.md), atualize a versão do pacote em
+`Cargo.toml` e `Cargo.lock`, atualize o fallback do Android e incremente `versionCode` em
+`packaging/android/app/build.gradle.kts`. Envie o commit de versão à `main` e confira a CI.
+
+No GitHub (**Actions → Release → Run workflow**), selecione a branch `main`, informe a nova
+`tag` no formato `vX.Y.Z`, habilite `create_tag` e informe o SHA completo do commit de versão
+em `expected_commit`. A tag anotada só é criada depois dos builds selecionados passarem.
+Desmarque `publish_release` para validar os artefatos antes de publicá-los.
+
+Para uma tag já existente, use `create_tag` desabilitado e selecione a tag (ou deixe o campo
+em branco para usar a última tag de versão). Habilite `publish_release` para publicar.
+Tags e releases existentes nunca são sobrescritas.
 
 Use PATCH para correções e MINOR para funcionalidades. Na série `0.x`, mudanças
 incompatíveis também incrementam a versão menor.

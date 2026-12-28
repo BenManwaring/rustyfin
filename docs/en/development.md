@@ -137,15 +137,18 @@ migration tool. Derived values (such as TMDB data for old items) are filled in t
 ## Versions and release
 
 - Semantic versioning: PATCH for fixes, MINOR for features (in the `0.x` series, breaking changes also bump the MINOR).
-- Group the changes in the [CHANGELOG](../../CHANGELOG.md), update the version in `Cargo.toml` and `Cargo.lock` and
-  create an annotated `vX.Y.Z` tag on the version commit.
-- The version commit uses `chore(release): prepara a versão X.Y.Z`.
-- **Publishing a release:** after pushing the tag (`git push origin vX.Y.Z`), trigger
-  [`release.yml`](../../.github/workflows/release.yml) manually under **Actions → Release → Run workflow**. It
-  automatically picks the latest `v*` tag (or an optional tag input), lets you select which target platforms to build
-  (Android, Linux, Windows, and macOS), skips cleanly if a release for that tag already exists, and creates the GitHub
-  release with `.sha256` checksums and the notes from the matching CHANGELOG section. Check the `[X.Y.Z]` section
-  before pushing the tag.
+- Group the changes in the [CHANGELOG](../../CHANGELOG.md), update `Cargo.toml` and the Rustyfin package in
+  `Cargo.lock`, update the Android fallback version and increment `versionCode` in
+  `packaging/android/app/build.gradle.kts`.
+- The version commit uses `chore(release): prepara a versão X.Y.Z`. Push it to `main` and check CI.
+- **New tag:** open [Release](../../.github/workflows/release.yml) under **Actions → Release → Run workflow**,
+  choose branch `main`, set `tag=vX.Y.Z`, enable `create_tag` and enter the full SHA of the version commit in
+  `expected_commit`. Select the target platforms. The workflow creates the annotated tag only after the selected
+  builds pass; it never moves an existing tag. Enable `publish_release` to publish, or leave it disabled to
+  test the artifacts first.
+- **Existing tag:** run the same workflow with `create_tag` disabled and the existing `tag` (or leave it blank
+  to use the latest version tag); enable `publish_release` to publish. Publication includes checksums and the
+  matching CHANGELOG notes. An existing release is not overwritten.
 
 ## Project images
 

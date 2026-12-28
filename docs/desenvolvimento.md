@@ -136,15 +136,18 @@ ferramenta de migração externa. Valores derivados (como o TMDB de itens antigo
 
 - Versionamento semântico: PATCH para correções, MINOR para funcionalidades (na série `0.x`, mudanças incompatíveis
   também sobem o MINOR).
-- Agrupe as mudanças no [CHANGELOG](../CHANGELOG.md), atualize a versão em `Cargo.toml` e `Cargo.lock` e crie uma tag
-  anotada `vX.Y.Z` no commit da versão.
-- O commit de versão usa `chore(release): prepara a versão X.Y.Z`.
-- **Publicar uma versão:** após enviar a tag (`git push origin vX.Y.Z`), dispare o fluxo
-  [`release.yml`](../.github/workflows/release.yml) manualmente em **Actions → Release → Run workflow**. Ele identifica
-  automaticamente a última tag `v*` (ou a tag informada no campo opcional), permite selecionar individualmente quais
-  plataformas compilar (Android, Linux, Windows e macOS), ignora sem erro caso a release já exista e publica a versão
-  no GitHub com `.sha256` e as notas da seção correspondente do CHANGELOG. Confira a seção `[X.Y.Z]` antes de enviar a
-  tag.
+- Agrupe as mudanças no [CHANGELOG](../CHANGELOG.md), atualize `Cargo.toml` e o pacote Rustyfin no
+  `Cargo.lock`, atualize a versão de fallback do Android e incremente `versionCode` em
+  `packaging/android/app/build.gradle.kts`.
+- O commit de versão usa `chore(release): prepara a versão X.Y.Z`. Envie-o à `main` e confira a CI.
+- **Nova tag:** abra [Release](../.github/workflows/release.yml) em **Actions → Release → Run workflow**,
+  selecione a branch `main`, informe `tag=vX.Y.Z`, habilite `create_tag` e informe o SHA completo do
+  commit de versão em `expected_commit`. Selecione as plataformas. O workflow cria a tag anotada somente
+  após os builds selecionados passarem; nunca move uma tag existente. Habilite `publish_release` para
+  publicar ou deixe desabilitado para validar os artefatos primeiro.
+- **Tag existente:** execute o mesmo workflow com `create_tag` desabilitado e a `tag` existente (ou deixe
+  em branco para usar a última tag de versão); habilite `publish_release` para publicar. A publicação inclui
+  checksums e as notas correspondentes do CHANGELOG. Uma release existente não é sobrescrita.
 
 ## Imagens do projeto
 

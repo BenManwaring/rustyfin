@@ -3,7 +3,7 @@
 Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/);
 versionamento [SemVer](https://semver.org/lang/pt-BR/) (na série 0.x, mudanças incompatíveis sobem o MINOR).
 
-## [Não lançado]
+## [0.48.3] - 2026-12-28
 
 ### Adicionado
 - **Watchdog Android:** detecta saídas inesperadas do executável nativo e verifica `/System/Ping` via loopback a cada 30 s. Três falhas consecutivas de ping ou um timeout de inicialização de 60 s acionam uma recuperação limitada a três tentativas (5, 10 e 20 s de backoff); o orçamento só volta ao máximo após 5 min saudáveis. O estado **RECUPERANDO**, a notificação e o log informam as tentativas. Queda do Wi-Fi por si só não reinicia o servidor.
