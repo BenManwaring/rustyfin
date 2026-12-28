@@ -154,12 +154,13 @@ The server starts automatically on port **`8097`** with the variables recommende
 > in each release, and Android refuses to update). Uninstalling erases the app's database (libraries, users and
 > progress); media folders are not touched.
 
-On the app screen (Material Design 3 interface with 4 tabs):
+On the app screen (Material Design 3 interface with 5 tabs):
 
 - **Home:** start/stop controls, server address updated automatically when switching Wi-Fi/Ethernet (tap to copy or use **Share**), **QR Code** to connect other devices, library overview (movies, shows, episodes, users), and battery/temperature/encoder status.
 - **Libraries:** every library in `/admin`, with **Scan now**, **New library** creation, and multi-folder management (**Add folder**, **Replace** with confirmation, and **Remove**), rename and delete libraries (with confirmation; media files are not deleted).
+- **Catalog:** paginated browsing (20 titles), search by title, series or path, library and missing-data filters, episode grouping by series and technical details. No media or automatic cover downloads.
 - **Sessions:** connected devices, transcoding summary, and **Disconnect** / **Disconnect all** controls.
-- **Settings:** battery & performance profiles (**Eco**, **Balanced**, **Performance**), experimental video encoder selector (**Software `libx264`** or **MediaCodec HW** with automatic fallback to `libx264`), optional **Jellyfin Web** folder (`RUSTYFIN_WEB_DIR`), announced Jellyfin API compatibility version (`RUSTYFIN_JELLYFIN_VERSION`), inline editing for server name, scan interval, and max simultaneous transcodes; TMDB and OpenSubtitles status; native user management (create, rename, password, permissions, disable/delete) and Quick Connect; one-tap **Test connectivity & clients** (local API, LAN, UDP `7359`, Jellyfin client routes, active video encoder, and `/web/`) with copyable report; and disk-rotated **Server logs** (up to 512 KB) with **Copy last 100 lines**.
+- **Settings:** battery & performance profiles (**Eco**, **Balanced**, **Performance**), experimental video encoder selector (**Software `libx264`** or **MediaCodec HW** with automatic fallback to `libx264`), optional **Jellyfin Web** folder (`RUSTYFIN_WEB_DIR`), announced Jellyfin API compatibility version (`RUSTYFIN_JELLYFIN_VERSION`), inline editing for server name, scan interval, and max simultaneous transcodes; native TMDB (key and language) and OpenSubtitles (key, username and password) configuration with confirmed removal; native user management (create, rename, password, permissions, disable/delete) and Quick Connect; one-tap **Test connectivity & clients** (local API, LAN, UDP `7359`, Jellyfin client routes, active video encoder, and `/web/`) with copyable report; and disk-rotated **Server logs** (up to 512 KB) with **Copy last 100 lines**.
 
 ---
 
@@ -208,6 +209,14 @@ Recovery restores availability for new requests; it does not guarantee seamless 
 2. Under Manage → Permissions, restrict library access; disable and re-enable the account. Verify the client and web panel. The server must reject disabling, deleting or demoting the last administrator.
 3. Start Quick Connect on the TV/client, enter its six-digit code in the app, select a user and authorize. Also test an expired code.
 4. Create a test library, add a folder, rename and delete the library. Verify the media files are unchanged. To test conflicts, change the library or policy in the web panel while a native dialog is open.
-5. Stop the server: native operations should be unavailable. The web panel remains available for avatars, playback preferences, metadata and other advanced features.
+5. Stop the server: native operations should be unavailable. The web panel remains available for avatars, playback preferences and other advanced features.
 
 Operations reuse the authenticated API on `127.0.0.1`, without a proxy, new permissions or WebView. Passwords are not shown or persisted by the form.
+
+
+### Metadata and catalog: device verification
+
+- Under Settings → Metadata, configure TMDB and OpenSubtitles. Existing secrets are never populated; leave the key and password blank to preserve them. Clearing the username removes it. Explicit confirmed removal clears the TMDB key or all three OpenSubtitles credentials. The server requests a scan after settings change. Verify the settings in the web panel. The indicators show whether a key is configured, not whether the remote service accepted it.
+- Conflict detection compares public fields and masked keys returned by the API; it cannot detect every change to a secret that remains configured. The app sends only edited fields and does not overwrite unrelated server settings.
+- In Catalog, search titles/series/paths, choose a library and missing-data filter, and page forward/back. The summary is for the entire catalog; the result count matches the filters. Open Details to see the path, codecs, resolution, duration and size. Episodes are grouped by series within each page. The catalog is not a media player.
+- Leave the tab during a request and return; old results must be discarded. Stop the server while viewing Catalog and verify browsing is unavailable. Catalog requests do not run every five seconds; the interface retains no more than a single results page.

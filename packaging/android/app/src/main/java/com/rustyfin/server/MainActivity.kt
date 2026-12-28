@@ -39,6 +39,7 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.navigation.NavigationBarView
 import org.json.JSONObject
 import java.util.concurrent.Executors
+import java.util.concurrent.Future
 import java.util.concurrent.atomic.AtomicBoolean
 
 class MainActivity : TelaServidor() {
@@ -46,11 +47,13 @@ class MainActivity : TelaServidor() {
     private lateinit var abaInicio: AbaInicio
     private lateinit var abaBibliotecas: AbaBibliotecas
     private lateinit var abaSessoes: AbaSessoes
+    private lateinit var abaAcervo: AbaAcervo
     private lateinit var abaConfiguracoes: AbaConfiguracoes
     private lateinit var scrollConteudo: ScrollView
     private lateinit var barraNavegacao: BottomNavigationView
 
     private var abaAtual: Int = R.id.nav_home
+    private var telaVisivel = false
 
     /** Pedido pendente ao abrir o seletor de pastas do Android. */
     private data class PedidoPasta(val biblioteca: Biblioteca, val substituir: Boolean)
@@ -59,6 +62,10 @@ class MainActivity : TelaServidor() {
 
     /** Executor único para chamadas ao painel local (`127.0.0.1:8097`). */
     private val executorPainel = Executors.newSingleThreadExecutor()
+
+    // A consulta paginada pode demorar num catálogo extenso: não bloqueia o controle do servidor.
+    private val executorAcervo = Executors.newSingleThreadExecutor()
+    private var consultaAcervo: Future<*>? = null
 
     private val handler = Handler(Looper.getMainLooper())
     private val buscando = AtomicBoolean(false)
@@ -187,6 +194,7 @@ class MainActivity : TelaServidor() {
             },
             aoVarrerAgora = ::varrerAgora
         )
+        abaAcervo = AbaAcervo(this, ::buscarAcervo, ::cancelarAcervo)
         abaSessoes = AbaSessoes(
             tela = this,
             aoRevogarSessao = ::revogarSessao,
@@ -213,7 +221,7 @@ class MainActivity : TelaServidor() {
             },
             aoTestarDiagnostico = ::executarDiagnostico,
             aoSalvarConfig = ::salvarConfiguracoes,
-            aoAbrirAdmin = ::abrirAdmin,
+            cartaoMetadados = CartaoMetadados(this, ::carregarMetadados, ::salvarMetadados),
             cartaoUsuarios = CartaoUsuarios(this, ::alterarAdministracao, ::carregarPolitica)
         )
 
@@ -221,6 +229,7 @@ class MainActivity : TelaServidor() {
             addView(abaInicio.root)
             addView(abaBibliotecas.root)
             addView(abaSessoes.root)
+            addView(abaAcervo.root)
             addView(abaConfiguracoes.root)
         }
 
@@ -303,6 +312,8 @@ class MainActivity : TelaServidor() {
 
     override fun onDestroy() {
         executorPainel.shutdownNow()
+        cancelarAcervo()
+        executorAcervo.shutdownNow()
         super.onDestroy()
     }
 
@@ -311,6 +322,7 @@ class MainActivity : TelaServidor() {
         abaInicio.root.visibility = if (id == R.id.nav_home) View.VISIBLE else View.GONE
         abaBibliotecas.root.visibility = if (id == R.id.nav_libraries) View.VISIBLE else View.GONE
         abaSessoes.root.visibility = if (id == R.id.nav_sessions) View.VISIBLE else View.GONE
+        abaAcervo.root.visibility = if (id == R.id.nav_catalog) View.VISIBLE else View.GONE
         abaConfiguracoes.root.visibility = if (id == R.id.nav_settings) View.VISIBLE else View.GONE
         scrollConteudo.scrollTo(0, 0)
         refreshUi()
@@ -554,6 +566,7 @@ class MainActivity : TelaServidor() {
                         toast(getString(mensagem))
                         ultimosUsuarios = null
                         ultimasBibliotecas = null
+                        ultimaConfig = null
                         carregarDadosAbaAtiva()
                     }
                 }
@@ -584,6 +597,42 @@ class MainActivity : TelaServidor() {
                 mostrar(atual, libs)
             }
         }
+    }
+
+    private fun carregarMetadados(mostrar: (ConfigMetadados) -> Unit) {
+        executarAdmin(R.string.admin_not_found, { MetadadosLocal.configuracao() }) {
+            if (abaAtual == R.id.nav_settings && RustyfinService.estado == RustyfinService.Estado.ATIVO) {
+                mostrar(it)
+            }
+        }
+    }
+
+    private fun salvarMetadados(
+        base: ConfigMetadados, tipo: IntegracaoMetadados, alteracoes: Map<String, String>
+    ) {
+        executarAdmin(R.string.admin_not_found, { MetadadosLocal.salvar(base, tipo, alteracoes) }) {
+            toast(getString(R.string.metadata_saved))
+            ultimaConfig = null
+            carregarDadosAbaAtiva()
+        }
+    }
+
+    private fun buscarAcervo(filtro: FiltroAcervo, mostrar: (Result<ResultadoAcervo>) -> Unit) {
+        cancelarAcervo()
+        consultaAcervo = executorAcervo.submit {
+            val resultado = runCatching {
+                if (RustyfinService.estado != RustyfinService.Estado.ATIVO) throw PainelLocal.Falha(503)
+                AcervoLocal.buscar(filtro)
+            }
+            runOnUiThread {
+                if (!isFinishing && !isDestroyed) mostrar(resultado)
+            }
+        }
+    }
+
+    private fun cancelarAcervo() {
+        consultaAcervo?.cancel(true)
+        consultaAcervo = null
     }
 
     // ---- Carga de dados por aba
@@ -672,6 +721,7 @@ class MainActivity : TelaServidor() {
 
     override fun onResume() {
         super.onResume()
+        telaVisivel = true
         var ultimoEstado = RustyfinService.estado
         RustyfinService.onStateChanged = {
             runOnUiThread {
@@ -691,7 +741,9 @@ class MainActivity : TelaServidor() {
     }
 
     override fun onPause() {
+        telaVisivel = false
         RustyfinService.onStateChanged = null
+        abaAcervo.atualizarEstado(false, false)
         handler.removeCallbacks(atualizarDados)
         pulso?.cancel()
         pulso = null
@@ -716,6 +768,7 @@ class MainActivity : TelaServidor() {
         abaBibliotecas.atualizarControles(ativo, status?.scanAtivo == true)
         abaSessoes.atualizarResumo(status)
         abaConfiguracoes.atualizar(ativo, ultimaConfig, ultimosUsuarios, status)
+        abaAcervo.atualizarEstado(ativo, telaVisivel && abaAtual == R.id.nav_catalog)
 
         val log = RustyfinService.getLogs().ifEmpty { getString(R.string.waiting_startup) }
         if (log != ultimoLog) {

@@ -69,12 +69,14 @@ internal object PainelLocal {
 
     class Falha(val codigo: Int) : IOException()
 
-    fun pedir(rota: String, metodo: String = "GET", dados: JSONObject? = null): String {
+    fun pedir(
+        rota: String, metodo: String = "GET", dados: JSONObject? = null, timeoutLeitura: Int = 5000
+    ): String {
         val conexao = URL(LOCAL + rota).openConnection(Proxy.NO_PROXY) as HttpURLConnection
         try {
             conexao.requestMethod = metodo
             conexao.connectTimeout = 2500
-            conexao.readTimeout = 5000
+            conexao.readTimeout = timeoutLeitura
             conexao.instanceFollowRedirects = false
             senha?.let {
                 val credencial = Base64.encodeToString("app:$it".toByteArray(), Base64.NO_WRAP)

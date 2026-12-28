@@ -25,7 +25,7 @@ internal class AbaConfiguracoes(
     private val aoEscolherVersaoCompat: (String) -> Unit,
     private val aoTestarDiagnostico: () -> Unit,
     private val aoSalvarConfig: (JSONObject) -> Unit,
-    private val aoAbrirAdmin: () -> Unit,
+    private val cartaoMetadados: CartaoMetadados,
     private val cartaoUsuarios: CartaoUsuarios,
 ) {
     val root: LinearLayout = tela.pagina()
@@ -48,8 +48,6 @@ internal class AbaConfiguracoes(
     private lateinit var intervaloScanInput: EditText
     private lateinit var maxTranscodesInput: EditText
     private lateinit var salvarButton: TextView
-    private lateinit var tmdbStatus: TextView
-    private lateinit var opensubtitlesStatus: TextView
     private lateinit var diagnosticsText: TextView
     private lateinit var diagRunButton: TextView
     private lateinit var diagCopyButton: TextView
@@ -64,7 +62,6 @@ internal class AbaConfiguracoes(
         val cartaoEnergia = montarCartaoEnergia()
         val cartaoCompat = montarCartaoCompatibilidade()
         val cartaoServidor = montarCartaoServidor()
-        val cartaoMetadados = montarCartaoMetadados()
         val cartaoDiagnostico = montarCartaoDiagnostico()
         val cartaoLogs = tela.montarCartaoLogs()
 
@@ -72,7 +69,7 @@ internal class AbaConfiguracoes(
             root.bloco(cartaoEnergia)
             root.bloco(cartaoCompat)
             root.bloco(cartaoServidor)
-            root.bloco(cartaoMetadados)
+            root.bloco(cartaoMetadados.root)
             root.bloco(cartaoUsuarios.root)
             root.bloco(cartaoDiagnostico)
             root.bloco(cartaoLogs)
@@ -242,24 +239,6 @@ internal class AbaConfiguracoes(
             aoSalvarConfig(payload)
         }
         c.addView(salvarButton, LinearLayout.LayoutParams(-1, dp(48)))
-        c
-    }
-
-    private fun montarCartaoMetadados(): View = with(tela) {
-        val c = cartao()
-        c.addView(tituloDeCartao(getString(R.string.settings_metadata_title)).apply {
-            setPadding(0, 0, 0, dp(8))
-        })
-        tmdbStatus = texto("—")
-        opensubtitlesStatus = texto("—")
-        c.addView(tmdbStatus)
-        c.addView(opensubtitlesStatus)
-        c.addView(
-            botao(getString(R.string.manage_in_admin), TelaServidor.Estilo.TONAL, compacto = true) {
-                aoAbrirAdmin()
-            },
-            LinearLayout.LayoutParams(-1, dp(44)).apply { topMargin = dp(8) }
-        )
         c
     }
 
@@ -448,16 +427,11 @@ internal class AbaConfiguracoes(
             }
             configCarregada = true
 
-            val tmdbTxt = getString(if (config.tmdbConfigured) R.string.configured else R.string.not_configured)
-            tmdbStatus.text = getString(R.string.tmdb_status_label, tmdbTxt, config.tmdbLanguage.ifBlank { "—" })
-            val osTxt = getString(if (config.opensubtitlesConfigured) R.string.configured else R.string.not_configured)
-            opensubtitlesStatus.text = getString(R.string.opensubtitles_status_label, osTxt)
         } else {
             configCarregada = false
-            tmdbStatus.text = getString(R.string.server_stopped_paren)
-            opensubtitlesStatus.text = ""
         }
 
+        cartaoMetadados.atualizar(ativo, config)
         cartaoUsuarios.atualizar(ativo, usuarios)
 
         val discoveryTxt = getString(if (status?.discovery == true) R.string.enabled else R.string.disabled)

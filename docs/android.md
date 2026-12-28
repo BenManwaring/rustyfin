@@ -131,12 +131,13 @@ O servidor iniciará automaticamente na porta **`8097`** com as variáveis recom
 > chave diferente a cada release, e o Android recusa atualizar). Desinstalar apaga o banco do app (bibliotecas,
 > usuários e progresso); as pastas de mídia não são tocadas.
 
-Na tela do app (interface Material Design 3 com 4 abas):
+Na tela do app (interface Material Design 3 com 5 abas):
 
 - **Início:** controle de iniciar/parar, endereço atualizado automaticamente ao trocar de Wi-Fi/Ethernet (toque para copiar ou use **Compartilhar**), **QR Code** para conectar outros aparelhos, resumo do acervo (filmes, séries, episódios, usuários) e leitura de bateria, temperatura e encoder.
 - **Bibliotecas:** todas as do `/admin`, com botão **Varrer agora**, criação de **Nova biblioteca** e gestão de múltiplas pastas (**Adicionar**, **Substituir** com confirmação e **Remover**), renomear e excluir bibliotecas (sem apagar a mídia, com confirmação).
+- **Acervo:** consulta paginada (20 títulos), pesquisa por título, série ou caminho, filtro por biblioteca e pendências (metadados, capa, legenda, assinatura e análise), agrupamento de episódios por série e detalhes técnicos. Não carrega a mídia nem baixa capas automaticamente.
 - **Sessões:** dispositivos conectados, resumo de transcodificações e opção para **Encerrar** individualmente ou todas as sessões.
-- **Configurações:** perfis de bateria e desempenho (**Econômico**, **Equilibrado** e **Desempenho**), seletor experimental de encoder (**Software `libx264`** ou **MediaCodec HW** com fallback automático para `libx264`), **Jellyfin Web** opcional (`RUSTYFIN_WEB_DIR`), versão de compatibilidade da API Jellyfin (`RUSTYFIN_JELLYFIN_VERSION`), edição direta de nome do servidor, intervalo de varredura e limite de transcodificações; status de TMDB e OpenSubtitles; gerenciamento nativo de usuários (criar, renomear, senha, permissões, desativar/excluir) e Quick Connect; **Testar conectividade e clientes** (API local, LAN, UDP `7359`, clientes Jellyfin, encoder de vídeo e `/web/`) com cópia de relatório; e **Logs do servidor** rotacionados em disco (até 512 KB) com **Copiar últimas 100 linhas**.
+- **Configurações:** perfis de bateria e desempenho (**Econômico**, **Equilibrado** e **Desempenho**), seletor experimental de encoder (**Software `libx264`** ou **MediaCodec HW** com fallback automático para `libx264`), **Jellyfin Web** opcional (`RUSTYFIN_WEB_DIR`), versão de compatibilidade da API Jellyfin (`RUSTYFIN_JELLYFIN_VERSION`), edição direta de nome do servidor, intervalo de varredura e limite de transcodificações; configuração nativa de TMDB (chave e idioma) e OpenSubtitles (chave, usuário e senha), com remoção confirmada; gerenciamento nativo de usuários (criar, renomear, senha, permissões, desativar/excluir) e Quick Connect; **Testar conectividade e clientes** (API local, LAN, UDP `7359`, clientes Jellyfin, encoder de vídeo e `/web/`) com cópia de relatório; e **Logs do servidor** rotacionados em disco (até 512 KB) com **Copiar últimas 100 linhas**.
 
 ---
 
@@ -185,6 +186,14 @@ O watchdog recupera disponibilidade para novas requisições; não garante retom
 2. Em Gerenciar → Permissões, restrinja o acesso a uma biblioteca, desative e reative a conta. Confira no cliente e no painel web. O servidor deve recusar desativar, excluir ou rebaixar o último administrador.
 3. No cliente/TV, inicie Quick Connect; digite o código de seis dígitos no app, selecione o usuário e autorize. Confira também um código vencido.
 4. Crie uma biblioteca de teste, adicione uma pasta, renomeie e exclua a biblioteca. Confirme que os arquivos de mídia não foram alterados. Para testar conflitos, abra a mesma administração no painel web e edite a biblioteca ou a política enquanto um diálogo nativo está aberto.
-5. Pare o servidor: as operações nativas devem ficar indisponíveis. O painel web permanece como alternativa para avatar, preferências de reprodução, metadados e demais recursos avançados.
+5. Pare o servidor: as operações nativas devem ficar indisponíveis. O painel web permanece como alternativa para avatar, preferências de reprodução e demais recursos avançados.
 
 As operações usam a mesma API autenticada em `127.0.0.1`, sem proxy, novas permissões ou WebView. Senhas não são exibidas nem persistidas pelo formulário.
+
+
+### Metadados e acervo: verificação no aparelho
+
+- Em Configurações → Bateria e desempenho não há mudança de política de energia. Em Metadados, configure TMDB e OpenSubtitles. A chave e senha atuais nunca são preenchidas nos campos; deixe-os vazios para preservar os valores salvos. Alterar o usuário para vazio remove o usuário. As ações de remoção limpam explicitamente a chave do TMDB ou as três credenciais do OpenSubtitles, após confirmação. O servidor solicita uma varredura quando a configuração muda. Verifique a configuração no painel web. Os indicadores mostram se existe uma chave configurada, não se o serviço remoto aceitou a credencial.
+- A verificação de concorrência compara os campos públicos e as máscaras devolvidas pela API; não detecta toda mudança de um segredo que continua configurado. O app envia apenas os campos editados, sem regravar configurações do servidor não relacionadas.
+- Na aba Acervo, pesquise por título/série/caminho, selecione uma biblioteca e um filtro de pendência e avance/volte páginas. O resumo é do acervo completo; o total de resultados corresponde aos filtros. Abra Detalhes para ver caminho, codecs, resolução, duração e tamanho. Os episódios são agrupados por série dentro de cada página. A lista não é um player.
+- Saia da aba durante uma consulta e volte; resultados antigos devem ser descartados. Desligue o servidor com a aba aberta e confirme que a consulta fica indisponível. O acervo não é consultado de cinco em cinco segundos e mantém no máximo uma página de resultados.
