@@ -39,7 +39,7 @@ internal class CartaoMetadados(
         val disponivel = ativo && config != null
         tmdbBotao.habilitar(disponivel)
         osBotao.habilitar(disponivel)
-        if (!disponivel || config == null) {
+        if (config == null || !ativo) {
             tmdbStatus.text = getString(if (ativo) R.string.loading else R.string.server_stopped_paren)
             osStatus.text = ""
         } else {
