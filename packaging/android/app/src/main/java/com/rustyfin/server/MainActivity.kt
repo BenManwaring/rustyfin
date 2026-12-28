@@ -62,6 +62,7 @@ class MainActivity : TelaServidor() {
 
     private val handler = Handler(Looper.getMainLooper())
     private val buscando = AtomicBoolean(false)
+    private val administrando = AtomicBoolean(false)
 
     @Volatile private var ultimoStatus: StatusServidor? = null
     @Volatile private var ultimasBibliotecas: List<Biblioteca>? = null
@@ -174,6 +175,16 @@ class MainActivity : TelaServidor() {
             },
             aoRemoverPasta = ::removerPasta,
             aoCriarBiblioteca = ::criarBiblioteca,
+            aoRenomearBiblioteca = { lib, nome ->
+                alterarAdministracao(R.string.admin_library_saved, R.string.admin_not_found) {
+                    PainelLocal.renomearBiblioteca(lib, nome)
+                }
+            },
+            aoExcluirBiblioteca = { lib ->
+                alterarAdministracao(R.string.admin_library_deleted, R.string.admin_not_found) {
+                    PainelLocal.excluirBiblioteca(lib)
+                }
+            },
             aoVarrerAgora = ::varrerAgora
         )
         abaSessoes = AbaSessoes(
@@ -202,7 +213,8 @@ class MainActivity : TelaServidor() {
             },
             aoTestarDiagnostico = ::executarDiagnostico,
             aoSalvarConfig = ::salvarConfiguracoes,
-            aoAbrirAdmin = ::abrirAdmin
+            aoAbrirAdmin = ::abrirAdmin,
+            cartaoUsuarios = CartaoUsuarios(this, ::alterarAdministracao, ::carregarPolitica)
         )
 
         val containerAbas = FrameLayout(this).apply {
@@ -508,6 +520,68 @@ class MainActivity : TelaServidor() {
                 }
             } catch (_: Exception) {
                 runOnUiThread { toast(getString(R.string.settings_save_failed)) }
+            }
+        }
+    }
+
+    /** Ações administrativas compartilham o executor do painel; nunca bloqueiam a UI. */
+    private fun <T> executarAdmin(erro404: Int, acao: () -> T, sucesso: (T) -> Unit) {
+        if (RustyfinService.estado != RustyfinService.Estado.ATIVO) {
+            toast(getString(R.string.server_stopped_paren))
+            return
+        }
+        if (!administrando.compareAndSet(false, true)) {
+            toast(getString(R.string.admin_busy))
+            return
+        }
+        executorPainel.execute {
+            try {
+                if (RustyfinService.estado != RustyfinService.Estado.ATIVO) throw PainelLocal.Falha(503)
+                val resultado = acao()
+                runOnUiThread {
+                    if (!isFinishing && !isDestroyed) sucesso(resultado)
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    if (!isFinishing && !isDestroyed) {
+                        val mensagem = when ((e as? PainelLocal.Falha)?.codigo) {
+                            400 -> R.string.admin_invalid
+                            401, 403 -> R.string.admin_denied
+                            404 -> erro404
+                            409 -> R.string.admin_conflict
+                            else -> R.string.admin_failed
+                        }
+                        toast(getString(mensagem))
+                        ultimosUsuarios = null
+                        ultimasBibliotecas = null
+                        carregarDadosAbaAtiva()
+                    }
+                }
+            } finally {
+                administrando.set(false)
+            }
+        }
+    }
+
+    private fun alterarAdministracao(sucesso: Int, erro404: Int, acao: () -> Unit) {
+        executarAdmin(erro404, acao) {
+            toast(getString(sucesso))
+            ultimosUsuarios = null
+            ultimasBibliotecas = null
+            carregarDadosAbaAtiva()
+        }
+    }
+
+    private fun carregarPolitica(
+        usuario: UsuarioResumo, mostrar: (UsuarioResumo, List<Biblioteca>) -> Unit
+    ) {
+        executarAdmin(R.string.admin_not_found, {
+            val atual = PainelLocal.usuarios().firstOrNull { it.id == usuario.id }
+                ?: throw PainelLocal.Falha(404)
+            atual to PainelLocal.bibliotecas()
+        }) { (atual, libs) ->
+            if (abaAtual == R.id.nav_settings && RustyfinService.estado == RustyfinService.Estado.ATIVO) {
+                mostrar(atual, libs)
             }
         }
     }

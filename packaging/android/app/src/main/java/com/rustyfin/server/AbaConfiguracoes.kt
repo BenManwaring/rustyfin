@@ -26,6 +26,7 @@ internal class AbaConfiguracoes(
     private val aoTestarDiagnostico: () -> Unit,
     private val aoSalvarConfig: (JSONObject) -> Unit,
     private val aoAbrirAdmin: () -> Unit,
+    private val cartaoUsuarios: CartaoUsuarios,
 ) {
     val root: LinearLayout = tela.pagina()
 
@@ -49,7 +50,6 @@ internal class AbaConfiguracoes(
     private lateinit var salvarButton: TextView
     private lateinit var tmdbStatus: TextView
     private lateinit var opensubtitlesStatus: TextView
-    private lateinit var usersList: LinearLayout
     private lateinit var diagnosticsText: TextView
     private lateinit var diagRunButton: TextView
     private lateinit var diagCopyButton: TextView
@@ -65,7 +65,6 @@ internal class AbaConfiguracoes(
         val cartaoCompat = montarCartaoCompatibilidade()
         val cartaoServidor = montarCartaoServidor()
         val cartaoMetadados = montarCartaoMetadados()
-        val cartaoUsuarios = montarCartaoUsuarios()
         val cartaoDiagnostico = montarCartaoDiagnostico()
         val cartaoLogs = tela.montarCartaoLogs()
 
@@ -74,7 +73,7 @@ internal class AbaConfiguracoes(
             root.bloco(cartaoCompat)
             root.bloco(cartaoServidor)
             root.bloco(cartaoMetadados)
-            root.bloco(cartaoUsuarios)
+            root.bloco(cartaoUsuarios.root)
             root.bloco(cartaoDiagnostico)
             root.bloco(cartaoLogs)
         }
@@ -261,30 +260,6 @@ internal class AbaConfiguracoes(
             },
             LinearLayout.LayoutParams(-1, dp(44)).apply { topMargin = dp(8) }
         )
-        c
-    }
-
-    private fun montarCartaoUsuarios(): View = with(tela) {
-        val c = cartao()
-        val topo = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, 0, 0, dp(10))
-        }
-        topo.addView(
-            tituloDeCartao(getString(R.string.users_title)),
-            LinearLayout.LayoutParams(0, -2, 1f)
-        )
-        topo.addView(
-            botao(getString(R.string.manage_in_admin), TelaServidor.Estilo.CONTORNO, compacto = true) {
-                aoAbrirAdmin()
-            },
-            LinearLayout.LayoutParams(-2, dp(36))
-        )
-        c.addView(topo)
-
-        usersList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        c.addView(usersList)
         c
     }
 
@@ -483,47 +458,7 @@ internal class AbaConfiguracoes(
             opensubtitlesStatus.text = ""
         }
 
-        usersList.removeAllViews()
-        if (!ativo || usuarios == null) {
-            usersList.addView(rotuloPequeno(getString(R.string.server_stopped_paren)))
-        } else {
-            usuarios.forEachIndexed { i, u ->
-                val row = LinearLayout(this).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    gravity = Gravity.CENTER_VERTICAL
-                    background = superficie(
-                        Color.parseColor(TelaServidor.SUPERFICIE_2),
-                        dp(12).toFloat(),
-                        Color.parseColor(TelaServidor.BORDA)
-                    )
-                    setPadding(dp(12), dp(8), dp(12), dp(8))
-                }
-                row.addView(
-                    TextView(this).apply {
-                        text = u.nome
-                        textSize = 13f
-                        setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD))
-                        setTextColor(Color.parseColor(TelaServidor.TEXTO))
-                    },
-                    LinearLayout.LayoutParams(0, -2, 1f)
-                )
-                if (u.isAdmin) {
-                    row.addView(selo(getString(R.string.user_admin_badge), TelaServidor.LARANJA, "#2A1A10"))
-                }
-                if (u.hasPassword) {
-                    row.addView(
-                        selo(getString(R.string.user_password_badge), TelaServidor.VERDE, "#0F2A1B"),
-                        LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(6) }
-                    )
-                }
-                usersList.addView(
-                    row,
-                    LinearLayout.LayoutParams(-1, -2).apply {
-                        if (i < usuarios.size - 1) bottomMargin = dp(6)
-                    }
-                )
-            }
-        }
+        cartaoUsuarios.atualizar(ativo, usuarios)
 
         val discoveryTxt = getString(if (status?.discovery == true) R.string.enabled else R.string.disabled)
         val ffmpegTxt = getString(if (status?.ffmpegDisponivel == true) R.string.enabled else R.string.disabled)
@@ -535,14 +470,4 @@ internal class AbaConfiguracoes(
         )
     }
 
-    private fun selo(rotulo: String, corTexto: String, corFundo: String): TextView = with(tela) {
-        TextView(this).apply {
-            text = rotulo
-            textSize = 10f
-            setTypeface(null, Typeface.BOLD)
-            setTextColor(Color.parseColor(corTexto))
-            background = superficie(Color.parseColor(corFundo), dp(8).toFloat())
-            setPadding(dp(7), dp(2), dp(7), dp(2))
-        }
-    }
 }

@@ -134,9 +134,9 @@ O servidor iniciará automaticamente na porta **`8097`** com as variáveis recom
 Na tela do app (interface Material Design 3 com 4 abas):
 
 - **Início:** controle de iniciar/parar, endereço atualizado automaticamente ao trocar de Wi-Fi/Ethernet (toque para copiar ou use **Compartilhar**), **QR Code** para conectar outros aparelhos, resumo do acervo (filmes, séries, episódios, usuários) e leitura de bateria, temperatura e encoder.
-- **Bibliotecas:** todas as do `/admin`, com botão **Varrer agora**, criação de **Nova biblioteca** e gestão de múltiplas pastas (**Adicionar**, **Substituir** com confirmação e **Remover**).
+- **Bibliotecas:** todas as do `/admin`, com botão **Varrer agora**, criação de **Nova biblioteca** e gestão de múltiplas pastas (**Adicionar**, **Substituir** com confirmação e **Remover**), renomear e excluir bibliotecas (sem apagar a mídia, com confirmação).
 - **Sessões:** dispositivos conectados, resumo de transcodificações e opção para **Encerrar** individualmente ou todas as sessões.
-- **Configurações:** perfis de bateria e desempenho (**Econômico**, **Equilibrado** e **Desempenho**), seletor experimental de encoder (**Software `libx264`** ou **MediaCodec HW** com fallback automático para `libx264`), **Jellyfin Web** opcional (`RUSTYFIN_WEB_DIR`), versão de compatibilidade da API Jellyfin (`RUSTYFIN_JELLYFIN_VERSION`), edição direta de nome do servidor, intervalo de varredura e limite de transcodificações; status de TMDB e OpenSubtitles; lista de usuários; **Testar conectividade e clientes** (API local, LAN, UDP `7359`, clientes Jellyfin, encoder de vídeo e `/web/`) com cópia de relatório; e **Logs do servidor** rotacionados em disco (até 512 KB) com **Copiar últimas 100 linhas**.
+- **Configurações:** perfis de bateria e desempenho (**Econômico**, **Equilibrado** e **Desempenho**), seletor experimental de encoder (**Software `libx264`** ou **MediaCodec HW** com fallback automático para `libx264`), **Jellyfin Web** opcional (`RUSTYFIN_WEB_DIR`), versão de compatibilidade da API Jellyfin (`RUSTYFIN_JELLYFIN_VERSION`), edição direta de nome do servidor, intervalo de varredura e limite de transcodificações; status de TMDB e OpenSubtitles; gerenciamento nativo de usuários (criar, renomear, senha, permissões, desativar/excluir) e Quick Connect; **Testar conectividade e clientes** (API local, LAN, UDP `7359`, clientes Jellyfin, encoder de vídeo e `/web/`) com cópia de relatório; e **Logs do servidor** rotacionados em disco (até 512 KB) com **Copiar últimas 100 linhas**.
 
 ---
 
@@ -178,3 +178,13 @@ Em um dispositivo de teste com o APK instalado:
 5. Desconecte e reconecte o Wi-Fi mantendo a API local saudável. Não deve haver reinício nativo. Repita a reprodução com a tela apagada para validar junto à política de energia.
 
 O watchdog recupera disponibilidade para novas requisições; não garante retomar automaticamente uma reprodução interrompida. O Android ainda pode encerrar todo o aplicativo, e as restrições de Wi-Fi com a tela apagada continuam aplicáveis.
+
+### Administração nativa: verificação no aparelho
+
+1. Em Configurações → Usuários, crie um usuário comum de teste, renomeie e defina uma senha. Verifique o login por um cliente.
+2. Em Gerenciar → Permissões, restrinja o acesso a uma biblioteca, desative e reative a conta. Confira no cliente e no painel web. O servidor deve recusar desativar, excluir ou rebaixar o último administrador.
+3. No cliente/TV, inicie Quick Connect; digite o código de seis dígitos no app, selecione o usuário e autorize. Confira também um código vencido.
+4. Crie uma biblioteca de teste, adicione uma pasta, renomeie e exclua a biblioteca. Confirme que os arquivos de mídia não foram alterados. Para testar conflitos, abra a mesma administração no painel web e edite a biblioteca ou a política enquanto um diálogo nativo está aberto.
+5. Pare o servidor: as operações nativas devem ficar indisponíveis. O painel web permanece como alternativa para avatar, preferências de reprodução, metadados e demais recursos avançados.
+
+As operações usam a mesma API autenticada em `127.0.0.1`, sem proxy, novas permissões ou WebView. Senhas não são exibidas nem persistidas pelo formulário.

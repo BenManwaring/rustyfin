@@ -3,6 +3,11 @@
 Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/);
 versionamento [SemVer](https://semver.org/lang/pt-BR/) (na série 0.x, mudanças incompatíveis sobem o MINOR).
 
+## [Não lançado]
+
+### Adicionado
+- **Administração nativa Android:** em Configurações → Usuários, cria, renomeia e exclui contas, define/remove senhas, altera função, ativação e acesso por biblioteca e autoriza Quick Connect. Em Bibliotecas, renomeia e exclui bibliotecas com confirmação (sem apagar os arquivos de mídia). As operações reaproveitam as APIs do painel via loopback autenticado, em executor de fundo; o backend continua responsável pela proteção do último administrador. A edição compara os dados atuais para detectar conflitos com o painel web. Sem novas permissões.
+
 ## [0.48.3] - 2026-12-28
 
 ### Adicionado

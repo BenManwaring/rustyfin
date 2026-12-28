@@ -18,6 +18,8 @@ internal class AbaBibliotecas(
     private val aoEscolherPasta: (Biblioteca, Boolean) -> Unit,
     private val aoRemoverPasta: (Biblioteca, String) -> Unit,
     private val aoCriarBiblioteca: (String, String) -> Unit,
+    private val aoRenomearBiblioteca: (Biblioteca, String) -> Unit,
+    private val aoExcluirBiblioteca: (Biblioteca) -> Unit,
     private val aoVarrerAgora: () -> Unit,
 ) {
     val root: LinearLayout = tela.pagina()
@@ -204,7 +206,47 @@ internal class AbaBibliotecas(
             )
         }
         row.addView(acoes)
+        // As sugestões Filmes/Séries ainda não existem no banco e não podem ser excluídas.
+        if (b.id.isNotBlank()) {
+            row.addView(linha(
+                botao(getString(R.string.admin_rename), TelaServidor.Estilo.CONTORNO, compacto = true) {
+                    abrirRenomear(b)
+                },
+                botao(getString(R.string.admin_delete), TelaServidor.Estilo.AVISO, compacto = true) {
+                    confirmar(R.string.admin_delete_library, getString(R.string.admin_delete_library_message, b.nome),
+                        R.string.admin_delete) { aoExcluirBiblioteca(b) }
+                }
+            ).apply { layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) } })
+        }
         row
+    }
+
+    private fun abrirRenomear(b: Biblioteca) = with(tela) {
+        val layout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(12), dp(20), dp(4))
+        }
+        val campo = EditText(this).apply {
+            hint = getString(R.string.library_name_hint)
+            setSingleLine(true)
+            setText(b.nome)
+            selectAll()
+        }
+        layout.addView(campo)
+        val dialog = MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.admin_rename_library)
+            .setView(layout)
+            .setNegativeButton(android.R.string.cancel, null)
+            .setPositiveButton(android.R.string.ok, null)
+            .show()
+        dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setOnClickListener {
+            val nome = campo.text.toString().trim()
+            if (nome.isBlank()) campo.error = getString(R.string.admin_name_required)
+            else {
+                dialog.dismiss()
+                if (nome != b.nome) aoRenomearBiblioteca(b, nome)
+            }
+        }
     }
 
     private fun abrirDialogoNovaBiblioteca() = with(tela) {

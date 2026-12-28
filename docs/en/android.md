@@ -157,9 +157,9 @@ The server starts automatically on port **`8097`** with the variables recommende
 On the app screen (Material Design 3 interface with 4 tabs):
 
 - **Home:** start/stop controls, server address updated automatically when switching Wi-Fi/Ethernet (tap to copy or use **Share**), **QR Code** to connect other devices, library overview (movies, shows, episodes, users), and battery/temperature/encoder status.
-- **Libraries:** every library in `/admin`, with **Scan now**, **New library** creation, and multi-folder management (**Add folder**, **Replace** with confirmation, and **Remove**).
+- **Libraries:** every library in `/admin`, with **Scan now**, **New library** creation, and multi-folder management (**Add folder**, **Replace** with confirmation, and **Remove**), rename and delete libraries (with confirmation; media files are not deleted).
 - **Sessions:** connected devices, transcoding summary, and **Disconnect** / **Disconnect all** controls.
-- **Settings:** battery & performance profiles (**Eco**, **Balanced**, **Performance**), experimental video encoder selector (**Software `libx264`** or **MediaCodec HW** with automatic fallback to `libx264`), optional **Jellyfin Web** folder (`RUSTYFIN_WEB_DIR`), announced Jellyfin API compatibility version (`RUSTYFIN_JELLYFIN_VERSION`), inline editing for server name, scan interval, and max simultaneous transcodes; TMDB and OpenSubtitles status; users list; one-tap **Test connectivity & clients** (local API, LAN, UDP `7359`, Jellyfin client routes, active video encoder, and `/web/`) with copyable report; and disk-rotated **Server logs** (up to 512 KB) with **Copy last 100 lines**.
+- **Settings:** battery & performance profiles (**Eco**, **Balanced**, **Performance**), experimental video encoder selector (**Software `libx264`** or **MediaCodec HW** with automatic fallback to `libx264`), optional **Jellyfin Web** folder (`RUSTYFIN_WEB_DIR`), announced Jellyfin API compatibility version (`RUSTYFIN_JELLYFIN_VERSION`), inline editing for server name, scan interval, and max simultaneous transcodes; TMDB and OpenSubtitles status; native user management (create, rename, password, permissions, disable/delete) and Quick Connect; one-tap **Test connectivity & clients** (local API, LAN, UDP `7359`, Jellyfin client routes, active video encoder, and `/web/`) with copyable report; and disk-rotated **Server logs** (up to 512 KB) with **Copy last 100 lines**.
 
 ---
 
@@ -201,3 +201,13 @@ On a test device with the APK installed:
 5. Disconnect and reconnect Wi-Fi while the local API remains healthy. The native process must not restart. Repeat screen-off playback to validate recovery alongside power management.
 
 Recovery restores availability for new requests; it does not guarantee seamless resumption of an interrupted stream. Android can still stop the whole app and impose screen-off Wi-Fi restrictions.
+
+### Native administration: device verification
+
+1. Under Settings → Users, create a regular test user, rename it and set a password. Verify client sign-in.
+2. Under Manage → Permissions, restrict library access; disable and re-enable the account. Verify the client and web panel. The server must reject disabling, deleting or demoting the last administrator.
+3. Start Quick Connect on the TV/client, enter its six-digit code in the app, select a user and authorize. Also test an expired code.
+4. Create a test library, add a folder, rename and delete the library. Verify the media files are unchanged. To test conflicts, change the library or policy in the web panel while a native dialog is open.
+5. Stop the server: native operations should be unavailable. The web panel remains available for avatars, playback preferences, metadata and other advanced features.
+
+Operations reuse the authenticated API on `127.0.0.1`, without a proxy, new permissions or WebView. Passwords are not shown or persisted by the form.

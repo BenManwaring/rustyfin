@@ -5,10 +5,13 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
 import java.net.HttpURLConnection
+import java.net.Proxy
 import java.net.URL
 import java.net.URLEncoder
 
-internal data class Biblioteca(val nome: String, val tipo: String, val pastas: List<String>)
+internal data class Biblioteca(
+    val nome: String, val tipo: String, val pastas: List<String>, val id: String = ""
+)
 
 internal data class StatusServidor(
     val versao: String,
@@ -42,7 +45,9 @@ internal data class UsuarioResumo(
     val nome: String,
     val isAdmin: Boolean,
     val hasPassword: Boolean,
-    val isDisabled: Boolean
+    val isDisabled: Boolean,
+    val allLibraries: Boolean,
+    val libraries: List<String>
 )
 
 internal data class ConfigServidor(
@@ -65,7 +70,7 @@ internal object PainelLocal {
     class Falha(val codigo: Int) : IOException()
 
     fun pedir(rota: String, metodo: String = "GET", dados: JSONObject? = null): String {
-        val conexao = URL(LOCAL + rota).openConnection() as HttpURLConnection
+        val conexao = URL(LOCAL + rota).openConnection(Proxy.NO_PROXY) as HttpURLConnection
         try {
             conexao.requestMethod = metodo
             conexao.connectTimeout = 2500
@@ -126,7 +131,10 @@ internal object PainelLocal {
             val tipo = item.optString("RustyfinType").ifEmpty {
                 item.optString("CollectionType", "movies")
             }
-            Biblioteca(item.getString("Name"), tipo, List(locais.length()) { locais.getString(it) })
+            Biblioteca(
+                item.getString("Name"), tipo, List(locais.length()) { locais.getString(it) },
+                item.optString("Id")
+            )
         }
     }
 
@@ -134,6 +142,22 @@ internal object PainelLocal {
         val n = URLEncoder.encode(nome.trim(), "UTF-8")
         val t = URLEncoder.encode(tipo, "UTF-8")
         pedir(API + "folders?name=$n&collectionType=$t", "POST", JSONObject())
+    }
+
+    private fun codificar(valor: String): String = URLEncoder.encode(valor, "UTF-8")
+
+    private fun conferirBiblioteca(alvo: Biblioteca) {
+        if (!PoliticaAdministracao.bibliotecaAtual(alvo, bibliotecas())) throw Falha(409)
+    }
+
+    fun renomearBiblioteca(alvo: Biblioteca, novoNome: String) {
+        conferirBiblioteca(alvo)
+        pedir(API + "folders/name?name=${codificar(alvo.nome)}&newName=${codificar(novoNome.trim())}", "POST")
+    }
+
+    fun excluirBiblioteca(alvo: Biblioteca) {
+        conferirBiblioteca(alvo)
+        pedir(API + "folders?name=${codificar(alvo.nome)}", "DELETE")
     }
 
     fun removerPasta(nomeBiblioteca: String, caminho: String) {
@@ -205,9 +229,50 @@ internal object PainelLocal {
                 nome = u.optString("name", ""),
                 isAdmin = u.optBoolean("isAdmin", false),
                 hasPassword = u.optBoolean("hasPassword", false),
-                isDisabled = u.optBoolean("isDisabled", false)
+                isDisabled = u.optBoolean("isDisabled", false),
+                allLibraries = u.getBoolean("allLibraries"),
+                libraries = u.getJSONArray("libraries").let { libs ->
+                    List(libs.length()) { libs.getString(it) }
+                }
             )
         }
+    }
+
+    fun criarUsuario(nome: String, senha: String, admin: Boolean) {
+        pedir(API + "users", "POST", JSONObject()
+            .put("name", nome.trim()).put("password", senha).put("isAdmin", admin))
+    }
+
+    fun renomearUsuario(id: String, nome: String) {
+        pedir(API + "users/${codificar(id)}/rename", "POST", JSONObject().put("name", nome.trim()))
+    }
+
+    fun alterarSenhaUsuario(id: String, senha: String) {
+        pedir(API + "users/${codificar(id)}/password", "POST", JSONObject().put("password", senha))
+    }
+
+    fun excluirUsuario(id: String) {
+        pedir(API + "users/${codificar(id)}", "DELETE")
+    }
+
+    fun salvarPolitica(
+        anterior: UsuarioResumo, bibliotecasAnteriores: List<Biblioteca>,
+        admin: Boolean, desativado: Boolean, todas: Boolean, permitidas: List<String>
+    ) {
+        val atual = usuarios().firstOrNull { it.id == anterior.id } ?: throw Falha(404)
+        val libsAtuais = bibliotecas()
+        if (!PoliticaAdministracao.politicaAtual(anterior, atual) ||
+            !PoliticaAdministracao.mesmasBibliotecas(bibliotecasAnteriores, libsAtuais)
+        ) throw Falha(409)
+        pedir(API + "users/${codificar(anterior.id)}/policy", "POST", JSONObject()
+            .put("isAdmin", admin).put("isDisabled", desativado)
+            .put("allLibraries", todas).put("libraries", JSONArray(permitidas)))
+    }
+
+    fun autorizarQuickConnect(codigo: String, id: String) {
+        require(PoliticaAdministracao.codigoValido(codigo))
+        pedir(API + "quickconnect/authorize", "POST",
+            JSONObject().put("code", codigo).put("userId", id))
     }
 
     fun configuracoes(): ConfigServidor {
