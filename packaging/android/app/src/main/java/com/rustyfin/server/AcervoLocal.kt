@@ -16,12 +16,12 @@ internal data class ResumoAcervo(
 )
 
 internal data class TituloAcervo(
-    val nome: String, val tipo: String, val ano: Int?, val serie: String?,
+    val id: String, val nome: String, val tipo: String, val ano: Int?, val serie: String?,
     val temporada: Int?, val episodio: Int?, val biblioteca: String?, val caminho: String,
     val container: String?, val video: String?, val audio: String?, val largura: Int?,
     val altura: Int?, val duracao: Long, val tamanho: Long, val grupo: String, val colecao: String?,
     val metadados: Boolean, val capa: Boolean, val legenda: Boolean, val assinatura: Boolean,
-    val analisado: Boolean,
+    val analisado: Boolean, val fundo: Boolean,
 )
 
 internal data class PaginaAcervo(
@@ -55,7 +55,7 @@ internal object PoliticaAcervo {
     }
 }
 
-/** Consulta administrativa paginada. Não carrega mídias nem capas para a lista. */
+/** Consulta administrativa paginada. As imagens são carregadas separadamente pela tela. */
 internal object AcervoLocal {
     fun buscar(filtro: FiltroAcervo): ResultadoAcervo {
         val libs = PainelLocal.bibliotecas().filter { it.id.isNotBlank() }
@@ -80,12 +80,13 @@ internal object AcervoLocal {
             val selos = t.getJSONObject("selos")
             fun s(k: String) = if (t.isNull(k)) null else t.getString(k)
             fun n(k: String) = if (t.isNull(k)) null else t.getInt(k)
-            TituloAcervo(t.getString("nome"), t.getString("tipo"), n("ano"), s("serie"),
+            TituloAcervo(t.getString("id"), t.getString("nome"), t.getString("tipo"), n("ano"), s("serie"),
                 n("temporada"), n("episodio"), s("biblioteca"), t.getString("caminho"),
                 s("container"), s("videoCodec"), s("audioCodec"), n("largura"), n("altura"),
                 t.getLong("duracaoSegundos"), t.getLong("tamanho"), t.getString("grupo"),
                 s("colecao"), selos.getBoolean("metadados"), selos.getBoolean("capa"),
-                selos.getBoolean("legenda"), selos.getBoolean("assinatura"), selos.getBoolean("analisado"))
+                selos.getBoolean("legenda"), selos.getBoolean("assinatura"), selos.getBoolean("analisado"),
+                selos.optBoolean("fundo"))
         }
         return PaginaAcervo(j.getLong("total"), j.getInt("pagina"), j.getInt("porPagina"), itens,
             ResumoAcervo(resumo.getLong("total"), resumo.getLong("filmes"), resumo.getLong("episodios"),

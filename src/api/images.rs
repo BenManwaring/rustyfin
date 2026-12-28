@@ -107,6 +107,48 @@ pub(super) async fn capa_para_painel(
     serve_image(config, pool, None, item_id, ImageKind::Primary, q, headers).await
 }
 
+/// Arte existente do item para o app administrativo: não extrai frames, redimensiona ou baixa imagens.
+pub(super) async fn arte_existente_para_painel(
+    config: &AppConfig,
+    pool: &DbPool,
+    item_id: &str,
+    tipo: &str,
+    headers: &HeaderMap,
+) -> Result<Response, StatusCode> {
+    type Arte = (
+        Option<String>, Option<String>, Option<String>,
+        Option<String>, Option<String>, Option<String>,
+    );
+    let colunas = match tipo {
+        "capa" => "i.poster_path, i.tmdb_poster, i.season_poster_path, sa.poster, i.series_poster_path, s.poster",
+        "fundo" => "i.backdrop_path, i.tmdb_backdrop, i.series_backdrop_path, s.backdrop, NULL, NULL",
+        _ => return Err(StatusCode::BAD_REQUEST),
+    };
+    let row: Option<Arte> = sqlx::query_as(&format!(
+        "SELECT {colunas} FROM items i LEFT JOIN series s ON s.id = i.series_id
+         LEFT JOIN season_art sa ON sa.season_id = i.season_id
+         WHERE i.id = ? AND i.media_type IN ('Movie', 'Episode')"
+    ))
+    .bind(normalize_id(item_id))
+    .fetch_optional(pool)
+    .await
+    .map_err(db_error)?;
+    let Some((a, b, c, d, e, f)) = row else {
+        return Err(StatusCode::NOT_FOUND);
+    };
+    for path in [a, b, c, d, e, f].into_iter().flatten() {
+        if tokio::fs::metadata(&path).await.is_ok_and(|m| m.is_file()) {
+            // Só preserva a revalidação condicional; não negocia conversão com o FFmpeg.
+            let mut condicionais = HeaderMap::new();
+            if let Some(tag) = headers.get(header::IF_NONE_MATCH) {
+                condicionais.insert(header::IF_NONE_MATCH, tag.clone());
+            }
+            return respond_file(config, PathBuf::from(path), &HashMap::new(), &condicionais).await;
+        }
+    }
+    Err(StatusCode::NOT_FOUND)
+}
+
 async fn fetch_image_row(pool: &DbPool, id: &str) -> Result<Option<ImageRow>, StatusCode> {
     sqlx::query_as(
         "SELECT path, duration_ticks, COALESCE(poster_path, tmdb_poster), COALESCE(backdrop_path, tmdb_backdrop) FROM items WHERE id = ?",
@@ -601,6 +643,44 @@ mod tests {
         assert_eq!(a, image_tag(Some("/a.jpg"), 1));
         assert_ne!(a, image_tag(Some("/a.jpg"), 2));
         assert_ne!(a, image_tag(None, 1));
+    }
+
+    #[tokio::test]
+    async fn painel_arte_existente_nao_extrai_quadros() {
+        let pool = crate::db::init_db("sqlite::memory:").await.unwrap();
+        let config = AppConfig::load();
+        let root = std::env::temp_dir().join(format!("rf_admin_art_{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&root).unwrap();
+        let poster = root.join("poster.jpg");
+        let fundo = root.join("fanart.png");
+        std::fs::write(&poster, b"poster").unwrap();
+        std::fs::write(&fundo, b"fundo").unwrap();
+        sqlx::query(
+            "INSERT INTO items (id, name, path, media_type, size_bytes, modified_at, poster_path,
+             tmdb_poster, backdrop_path) VALUES ('art', 'Art', '/missing.mkv', 'Movie', 1, 0, ?, ?, ?)",
+        )
+        .bind(root.join("missing.jpg").to_str())
+        .bind(poster.to_str())
+        .bind(fundo.to_str())
+        .execute(&pool)
+        .await
+        .unwrap();
+        let headers = HeaderMap::new();
+        for (tipo, expected) in [("capa", "poster"), ("fundo", "fundo")] {
+            let resposta = arte_existente_para_painel(&config, &pool, "art", tipo, &headers)
+                .await.unwrap();
+            assert_eq!(axum::body::to_bytes(resposta.into_body(), 100).await.unwrap(), expected);
+        }
+        std::fs::remove_file(&poster).unwrap();
+        assert_eq!(
+            arte_existente_para_painel(&config, &pool, "art", "capa", &headers).await.unwrap_err(),
+            StatusCode::NOT_FOUND,
+        );
+        assert_eq!(
+            arte_existente_para_painel(&config, &pool, "art", "outro", &headers).await.unwrap_err(),
+            StatusCode::BAD_REQUEST,
+        );
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[tokio::test]

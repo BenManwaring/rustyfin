@@ -17,8 +17,13 @@ const POR_PAGINA: i64 = 50;
 const MAX_POR_PAGINA: i64 = 200;
 const MAX_BUSCA: usize = 128;
 
-const SQL_CAPA: &str =
-    "(poster_path IS NOT NULL OR tmdb_poster IS NOT NULL OR series_poster_path IS NOT NULL)";
+const SQL_CAPA: &str = "(poster_path IS NOT NULL OR tmdb_poster IS NOT NULL \
+     OR season_poster_path IS NOT NULL OR series_poster_path IS NOT NULL \
+     OR EXISTS (SELECT 1 FROM season_art sa WHERE sa.season_id = items.season_id AND sa.poster IS NOT NULL) \
+     OR EXISTS (SELECT 1 FROM series s WHERE s.id = items.series_id AND s.poster IS NOT NULL))";
+const SQL_FUNDO: &str = "(backdrop_path IS NOT NULL OR tmdb_backdrop IS NOT NULL \
+     OR series_backdrop_path IS NOT NULL \
+     OR EXISTS (SELECT 1 FROM series s WHERE s.id = items.series_id AND s.backdrop IS NOT NULL))";
 const SQL_LEGENDA: &str =
     "(subtitle_path IS NOT NULL OR COALESCE(streams_json, '') LIKE '%\"Type\":\"Subtitle\"%' \
      OR EXISTS (SELECT 1 FROM legendas_manuais m WHERE m.item_id = items.id))";
@@ -57,6 +62,7 @@ struct Linha {
     tamanho: Option<i64>,
     metadados: i64,
     capa: i64,
+    fundo: i64,
     legenda: i64,
     assinatura: i64,
     analisado: i64,
@@ -70,6 +76,7 @@ struct Linha {
 struct Selos {
     metadados: bool,
     capa: bool,
+    fundo: bool,
     legenda: bool,
     assinatura: bool,
     analisado: bool,
@@ -188,7 +195,7 @@ pub(super) async fn listar(
          season_number AS temporada, episode_number AS episodio, path AS caminho, library_id AS biblioteca_id, container, \
          video_codec, audio_codec, width AS largura, height AS altura, \
          duration_ticks AS duracao_ticks, size_bytes AS tamanho, \
-         (tmdb_id IS NOT NULL) AS metadados, {SQL_CAPA} AS capa, {SQL_LEGENDA} AS legenda, \
+         (tmdb_id IS NOT NULL) AS metadados, {SQL_CAPA} AS capa, {SQL_FUNDO} AS fundo, {SQL_LEGENDA} AS legenda, \
          (content_sha256 IS NOT NULL) AS assinatura, probed AS analisado, {SQL_COLECAO} AS colecao, \
          COALESCE(series_id, CASE WHEN ({SQL_COLECAO}) IS NOT NULL THEN colecao_id END, id) AS grupo \
          FROM items WHERE {onde}) \
@@ -231,6 +238,7 @@ pub(super) async fn listar(
             selos: Selos {
                 metadados: l.metadados != 0,
                 capa: l.capa != 0,
+                fundo: l.fundo != 0,
                 legenda: l.legenda != 0,
                 assinatura: l.assinatura != 0,
                 analisado: l.analisado != 0,
@@ -265,4 +273,13 @@ pub(super) async fn capa(
     headers: HeaderMap,
 ) -> Result<Response, StatusCode> {
     super::images::capa_para_painel(&st.config, &st.pool, &id, &q, &headers).await
+}
+
+/// Arte já cadastrada no acervo. Nunca extrai quadros de vídeo nem consulta provedores externos.
+pub(super) async fn arte(
+    State(st): State<AdminState>,
+    Path((id, tipo)): Path<(String, String)>,
+    headers: HeaderMap,
+) -> Result<Response, StatusCode> {
+    super::images::arte_existente_para_painel(&st.config, &st.pool, &id, &tipo, &headers).await
 }

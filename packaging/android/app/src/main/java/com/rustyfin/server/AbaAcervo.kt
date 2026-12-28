@@ -42,6 +42,7 @@ internal class AbaAcervo(
     private val resumo = tela.texto()
     private val estado = tela.texto()
     private val lista = tela.pagina()
+    private val imagens = ImagensAcervo(tela)
     private val pesquisar = with(tela) {
         botao(getString(R.string.catalog_search), TelaServidor.Estilo.PRIMARIO) { consultarFiltros() }
     }
@@ -93,11 +94,16 @@ internal class AbaAcervo(
             aoCancelar()
             carregando = false
             pagina = null
+            imagens.limparPagina()
             lista.removeAllViews()
             resumo.text = ""
             estado.text = tela.getString(R.string.server_stopped_paren)
             ajustarControles()
         }
+    }
+
+    fun encerrar() {
+        imagens.encerrar()
     }
 
     private fun consultarFiltros() {
@@ -119,6 +125,7 @@ internal class AbaAcervo(
         carregando = true
         val token = ++geracao
         pagina = null
+        imagens.limparPagina()
         lista.removeAllViews()
         estado.text = tela.getString(R.string.loading)
         ajustarControles()
@@ -174,6 +181,7 @@ internal class AbaAcervo(
             grupo = item.grupo
             val c = cartao()
             c.addView(tituloDeCartao(item.nome))
+            imagens.linha(item)?.let { c.addView(it) }
             val informacao = listOfNotNull(
                 getString(if (item.tipo == "Episode") R.string.catalog_episode else R.string.catalog_movie),
                 episodio(item), item.ano?.toString(), item.biblioteca

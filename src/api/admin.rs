@@ -61,6 +61,7 @@ pub fn router(config: Arc<AppConfig>, pool: DbPool, scan: ScanTrigger) -> Router
         )
         .route("/admin/api/acervo", get(super::acervo_admin::listar))
         .route("/admin/api/acervo/:id/capa", get(super::acervo_admin::capa))
+        .route("/admin/api/acervo/:id/arte/:tipo", get(super::acervo_admin::arte))
         .route("/admin/api/preparos", get(super::preparos::listar))
         .route("/admin/api/preparos/:chave", post(super::preparos::iniciar))
         .route("/admin/api/settings", get(get_settings).put(put_settings))

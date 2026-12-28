@@ -706,6 +706,29 @@ async fn aba_acervo_lista_com_selos_filtros_busca_e_paginacao() {
     let (status, _) = corpo(&s.app, Method::GET, "/admin/api/acervo/inexistente/capa", None, None).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 
+    // O app recebe os dois selos e a arte existente, sem gerar quadros quando falta uma imagem.
+    let fundo = s.dir.join("fundo.png");
+    std::fs::write(&fundo, b"fundo-de-teste").unwrap();
+    sqlx::query("UPDATE items SET backdrop_path = ? WHERE id = ?")
+        .bind(fundo.to_str().unwrap())
+        .bind(id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let (_, filme) = call(&s.app, Method::GET, &format!("/admin/api/acervo?busca={id}"), None, None).await;
+    assert_eq!(filme["itens"][0]["selos"]["capa"], true);
+    assert_eq!(filme["itens"][0]["selos"]["fundo"], true);
+    assert_eq!(por_serie["itens"][0]["selos"]["fundo"], false);
+    for (tipo, esperado) in [("capa", "imagem-de-teste"), ("fundo", "fundo-de-teste")] {
+        let uri = format!("/admin/api/acervo/{id}/arte/{tipo}");
+        let (status, bytes) = corpo(&s.app, Method::GET, &uri, None, None).await;
+        assert_eq!((status, bytes.as_ref()), (StatusCode::OK, esperado.as_bytes()));
+    }
+    let (status, _) = corpo(&s.app, Method::GET, "/admin/api/acervo/ep1/arte/fundo", None, None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _) = corpo(&s.app, Method::GET, &format!("/admin/api/acervo/{id}/arte/outro"), None, None).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
     // Filtros de problema e de biblioteca.
     let (_, sem_assinatura) = call(&s.app, Method::GET, "/admin/api/acervo?problema=assinatura", None, None).await;
     assert_eq!(sem_assinatura["total"], 61);

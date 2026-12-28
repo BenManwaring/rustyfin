@@ -272,4 +272,8 @@
     <string name="catalog_episode_number">T%1$02d E%2$02d</string>
     <string name="catalog_technical">Contêiner: %1$s\nVídeo: %2$s · Áudio: %3$s\nResolução: %4$s\nDuração: %5$d min · Tamanho: %6$s</string>
     <string name="metadata_keep_key">Deixe a chave da API em branco para manter a chave salva.</string>
+    <string name="catalog_open_cover">Ampliar capa: %1$s</string>
+    <string name="catalog_open_backdrop">Ampliar imagem de fundo: %1$s</string>
+    <string name="catalog_close_image">Fechar imagem</string>
+    <string name="catalog_image_unavailable">Imagem indisponível</string>
 </resources>

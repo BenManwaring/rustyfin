@@ -311,6 +311,7 @@ class MainActivity : TelaServidor() {
     }
 
     override fun onDestroy() {
+        if (::abaAcervo.isInitialized) abaAcervo.encerrar()
         executorPainel.shutdownNow()
         cancelarAcervo()
         executorAcervo.shutdownNow()

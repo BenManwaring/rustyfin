@@ -4,6 +4,7 @@ import android.util.Base64
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
+import java.io.File
 import java.net.HttpURLConnection
 import java.net.Proxy
 import java.net.URL
@@ -72,16 +73,8 @@ internal object PainelLocal {
     fun pedir(
         rota: String, metodo: String = "GET", dados: JSONObject? = null, timeoutLeitura: Int = 5000
     ): String {
-        val conexao = URL(LOCAL + rota).openConnection(Proxy.NO_PROXY) as HttpURLConnection
+        val conexao = conectar(rota, metodo, timeoutLeitura)
         try {
-            conexao.requestMethod = metodo
-            conexao.connectTimeout = 2500
-            conexao.readTimeout = timeoutLeitura
-            conexao.instanceFollowRedirects = false
-            senha?.let {
-                val credencial = Base64.encodeToString("app:$it".toByteArray(), Base64.NO_WRAP)
-                conexao.setRequestProperty("Authorization", "Basic $credencial")
-            }
             if (dados != null) {
                 conexao.doOutput = true
                 conexao.setRequestProperty("Content-Type", "application/json")
@@ -90,6 +83,48 @@ internal object PainelLocal {
             val codigo = conexao.responseCode
             if (codigo !in 200..299) throw Falha(codigo)
             return conexao.inputStream.bufferedReader().use { it.readText() }
+        } finally {
+            conexao.disconnect()
+        }
+    }
+
+    private fun conectar(rota: String, metodo: String, timeoutLeitura: Int): HttpURLConnection =
+        (URL(LOCAL + rota).openConnection(Proxy.NO_PROXY) as HttpURLConnection).apply {
+            requestMethod = metodo
+            connectTimeout = 2500
+            readTimeout = timeoutLeitura
+            instanceFollowRedirects = false
+            senha?.let {
+                val credencial = Base64.encodeToString("app:$it".toByteArray(), Base64.NO_WRAP)
+                setRequestProperty("Authorization", "Basic $credencial")
+            }
+        }
+
+    /** Copia apenas imagens autenticadas e limitadas em tamanho, sem alocá-las inteiras no heap. */
+    fun baixarImagem(rota: String, destino: File, limite: Long) {
+        require(limite > 0)
+        val conexao = conectar(rota, "GET", 5000)
+        try {
+            conexao.useCaches = false
+            conexao.setRequestProperty("Accept", "image/*")
+            val codigo = conexao.responseCode
+            if (codigo !in 200..299) throw Falha(codigo)
+            if (conexao.contentType?.startsWith("image/", ignoreCase = true) != true ||
+                (conexao.getHeaderField("Content-Length")?.toLongOrNull() ?: -1L) > limite) throw IOException()
+            conexao.inputStream.use { entrada ->
+                destino.outputStream().use { saida ->
+                    val buffer = ByteArray(16 * 1024)
+                    var total = 0L
+                    while (true) {
+                        if (Thread.currentThread().isInterrupted) throw IOException()
+                        val n = entrada.read(buffer)
+                        if (n < 0) break
+                        total += n
+                        if (total > limite) throw IOException()
+                        saida.write(buffer, 0, n)
+                    }
+                }
+            }
         } finally {
             conexao.disconnect()
         }
