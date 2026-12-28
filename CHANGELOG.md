@@ -3,7 +3,7 @@
 Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/);
 versionamento [SemVer](https://semver.org/lang/pt-BR/) (na série 0.x, mudanças incompatíveis sobem o MINOR).
 
-## [Não lançado]
+## [0.49.0] - 2026-12-28
 
 ### Adicionado
 - **Imagens do acervo Android:** mostra capa e imagem de fundo existentes, quando cadastradas, e abre cada uma em tela cheia ao tocar, com botão de fechar e suporte ao Voltar. Imagens carregadas pelo loopback autenticado, sem FFmpeg, com duas filas unitárias, arquivos temporários limitados a 12 MiB e bitmaps reduzidos (256 px na lista, 1600 px na ampliação). Cancela cargas ao sair da página.
