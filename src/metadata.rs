@@ -769,6 +769,106 @@ async fn enrich_colecoes(pool: &DbPool, config: &AppConfig, key: &str) {
     }
 }
 
+/// Lowercase letters and digits, single-spaced.
+fn plain_title(title: &str) -> String {
+    let spaced: String = title.chars().map(|c| if c.is_alphanumeric() { c } else { ' ' }).collect();
+    spaced.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase()
+}
+
+/// 1.0 for the same title, 0.0 for nothing in common. Different numbers never match, so a sequel isn't taken for a typo.
+fn title_similarity(a: &str, b: &str) -> f64 {
+    let (a, b) = (plain_title(a), plain_title(b));
+    let digits = |s: &str| s.chars().filter(char::is_ascii_digit).collect::<String>();
+    if digits(&a) != digits(&b) {
+        return 0.0;
+    }
+    let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
+    let mut row: Vec<usize> = (0..=b.len()).collect();
+    for (i, ca) in a.iter().enumerate() {
+        let mut diagonal = row[0];
+        row[0] = i + 1;
+        for (j, cb) in b.iter().enumerate() {
+            let substitute = diagonal + usize::from(ca != cb);
+            diagonal = row[j + 1];
+            row[j + 1] = substitute.min(diagonal + 1).min(row[j] + 1);
+        }
+    }
+    1.0 - row[b.len()] as f64 / a.len().max(b.len()).max(1) as f64
+}
+
+/// Best result at least `MIN_SIMILARITY` like `title` and, when the year is known, from within a year of it.
+fn closest_result(results: &[Value], title: &str, year: Option<i32>) -> Option<(i64, f64)> {
+    const MIN_SIMILARITY: f64 = 0.8;
+    results
+        .iter()
+        .filter(|v| {
+            let released = year_from(v.get("release_date").and_then(Value::as_str));
+            year.is_none_or(|y| released.is_some_and(|r| (r - y).abs() <= 1))
+        })
+        .filter_map(|v| {
+            let score = ["title", "original_title", "name", "original_name"]
+                .iter()
+                .filter_map(|k| v.get(k)?.as_str())
+                .map(|t| title_similarity(title, t))
+                .fold(0.0, f64::max);
+            Some((v.get("id")?.as_i64()?, score))
+        })
+        .filter(|(_, score)| *score >= MIN_SIMILARITY)
+        .max_by(|a, b| a.1.total_cmp(&b.1))
+}
+
+/// TMDB's search finds nothing when a word is misspelt. Collects titles that share one word with `title`, then the most
+/// popular films of its year, and returns the closest.
+async fn closest_title(
+    config: &AppConfig,
+    key: &str,
+    kind: &str,
+    title: &str,
+    year: Option<i32>,
+) -> Result<Option<i64>, FetchError> {
+    const MAX_WORDS: usize = 5;
+    const POPULAR_PAGES: usize = 10;
+    let plain = plain_title(title);
+    if plain.chars().count() < 6 {
+        return Ok(None);
+    }
+    let lang = crate::settings::tmdb_language();
+    let year_s = year.map(|y| y.to_string()).unwrap_or_default();
+
+    let mut words: Vec<&str> = plain.split(' ').filter(|w| w.chars().count() > 3).collect();
+    words.sort_by_key(|w| std::cmp::Reverse(w.chars().count()));
+    words.dedup();
+    let search = format!("/search/{kind}");
+    let mut requests: Vec<(&str, Vec<(&str, String)>)> = words
+        .iter()
+        .take(MAX_WORDS)
+        .map(|w| (search.as_str(), vec![("query", (*w).to_string()), ("year", year_s.clone())]))
+        .collect();
+    if kind == "movie" && year.is_some() {
+        requests.extend((1..=POPULAR_PAGES).map(|page| {
+            ("/discover/movie", vec![("primary_release_year", year_s.clone()), ("page", page.to_string())])
+        }));
+    }
+
+    for (path, params) in requests {
+        let mut params: Vec<(&str, &str)> = params.iter().map(|(k, v)| (*k, v.as_str())).filter(|(_, v)| !v.is_empty()).collect();
+        params.push(("language", &lang));
+        let v = get_json(config, key, path, &params).await?;
+        let results = v.get("results").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
+        if let Some((id, score)) = closest_result(results, title, year) {
+            info!("{}", tf!(
+                "TMDB: '{}' identificado por semelhança (id {}, {}%)",
+                "TMDB: '{}' matched by similarity (id {}, {}%)",
+                title,
+                id,
+                (score * 100.0).round(),
+            ));
+            return Ok(Some(id));
+        }
+    }
+    Ok(None)
+}
+
 async fn lookup_movie(
     config: &AppConfig,
     key: &str,
@@ -787,6 +887,9 @@ async fn lookup_movie(
     if id.is_none() {
         let v = get_json(config, key, "/search/movie", &[("query", title), ("language", lang)]).await?;
         id = first_result_id(&v);
+    }
+    if id.is_none() {
+        id = closest_title(config, key, "movie", title, year).await?;
     }
     let Some(id) = id else { return Ok(None) };
 
@@ -813,7 +916,11 @@ async fn lookup_episode(
 
     if !cache.contains_key(series) {
         let v = get_json(config, key, "/search/tv", &[("query", series), ("language", lang)]).await?;
-        let info = match first_result_id(&v) {
+        let id = match first_result_id(&v) {
+            Some(id) => Some(id),
+            None => closest_title(config, key, "tv", series, None).await?,
+        };
+        let info = match id {
             Some(id) => {
                 let d = get_json(
                     config,
@@ -1038,5 +1145,27 @@ mod tests {
     fn token_kind() {
         assert!(!is_bearer_token("0123456789abcdef0123456789abcdef"));
         assert!(is_bearer_token(&"x".repeat(200)));
+    }
+
+    #[test]
+    fn misspelt_titles_match_the_closest_result() {
+        let results = [
+            serde_json::json!({"id": 1, "title": "The Hunger Games", "release_date": "2012-03-23"}),
+            serde_json::json!({"id": 2, "title": "The Hunger Games: Sunrise on the Reaping", "release_date": "2026-11-20"}),
+            serde_json::json!({"id": 3, "title": "The Super Mario Galaxy Movie", "release_date": "2026-04-01"}),
+        ];
+        let id = |title, year| closest_result(&results, title, year).map(|(id, _)| id);
+        assert_eq!(id("The Hunge Game Sunris on the Reapin", Some(2026)), Some(2));
+        assert_eq!(id("The Hunge Game Sunris on the Reapin", Some(2012)), None);
+        assert_eq!(id("The Hungr Games", None), Some(1));
+        assert_eq!(id("Holiday video", Some(2026)), None);
+    }
+
+    #[test]
+    fn similarity_rejects_sequels_and_ignores_punctuation() {
+        assert!(title_similarity("Spider-Man", "spider man") > 0.99);
+        assert!(title_similarity("Toy Story 2", "Toy Story 3") < 0.01);
+        assert!(title_similarity("Ocean's Eleven", "Oceans Twelve") < 0.8);
+        assert!(title_similarity("", "") <= 1.0);
     }
 }
