@@ -36,7 +36,7 @@ jobs:
           printf 'FROM %s\nRUN rustup target add %s\n' "$BUILDER" "${{ matrix.target }}" | docker build -t builder -
           mkdir -p "$RUNNER_TEMP/registry"
           docker run --rm -v "$PWD:/src:ro" -v "$RUNNER_TEMP/registry:/usr/local/cargo/registry" -w /src \
-            builder cargo fetch --locked --target ${{ matrix.target }}
+            builder cargo fetch --locked
 
       - name: Build without internet access
         run: |
