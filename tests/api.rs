@@ -137,7 +137,7 @@ async fn versao_anunciada_aos_clientes_e_independente_da_versao_do_painel() {
     let s = server_com("info", |config| config.version = "10.11.11".into()).await;
     let (st, v) = call(&s.app, Method::GET, "/System/Info/Public", None, None).await;
     assert_eq!(st, StatusCode::OK);
-    assert_eq!(v["ProductName"], "Rustyfin");
+    assert_eq!(v["ProductName"], "Jellyfin Server");
     assert!(v["Id"].is_string());
     assert_eq!(v["Version"], "10.11.11");
 

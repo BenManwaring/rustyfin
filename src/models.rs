@@ -53,6 +53,11 @@ pub struct UserConfiguration {
     /// `Default`, `Smart`, `OnlyForced`, `Always` ou `None`.
     pub subtitle_mode: String,
     pub display_missing_episodes: bool,
+    pub enable_next_episode_auto_play: bool,
+    pub grouped_folders: Vec<String>,
+    pub latest_items_excludes: Vec<String>,
+    pub my_media_excludes: Vec<String>,
+    pub ordered_views: Vec<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone, Default)]
@@ -120,7 +125,7 @@ pub struct BaseItemDto {
     pub overview: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub community_rating: Option<f64>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    // The Roku app crashes when these lists are missing, so they are sent even when empty.
     pub genres: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub series_name: Option<String>,
@@ -144,17 +149,12 @@ pub struct BaseItemDto {
     /// Só em views: "movies" ou "tvshows".
     #[serde(skip_serializing_if = "Option::is_none")]
     pub collection_type: Option<String>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub genre_items: Vec<NameId>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub studios: Vec<NameId>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub people: Vec<PersonDto>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub official_rating: Option<String>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub taglines: Vec<String>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub remote_trailers: Vec<MediaUrl>,
 }
 
@@ -287,6 +287,9 @@ pub struct MediaSourceInfo {
     pub id: String,
     pub path: Option<String>,
     pub protocol: String, // "File"
+    /// The Roku app crashes without it.
+    #[serde(default)]
+    pub video_type: String, // "VideoFile"
     pub media_streams: Vec<MediaStream>,
     pub container: Option<String>,
     pub size: Option<i64>,

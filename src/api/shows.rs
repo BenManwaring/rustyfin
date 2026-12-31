@@ -209,20 +209,22 @@ fn row_to_dto(config: &AppConfig, kind: VKind, row: VRow) -> BaseItemDto {
         .unwrap_or_default();
 
     // Primary sempre existe (cai para a imagem do primeiro episódio); backdrop só com arquivo da série.
+    // Without ffmpeg only real artwork is promised.
+    let frame = crate::transcode::can_transcode().then_some(row.id.as_str());
+    let poster = match kind {
+        VKind::Season => row.season_poster.as_deref().or(row.st_poster.as_deref()),
+        VKind::Series => row.st_poster.as_deref(),
+    }
+    .or(frame);
     let mut image_tags = HashMap::new();
-    image_tags.insert(
-        "Primary".to_string(),
-        image_tag(
-            match kind {
-                VKind::Season => row.season_poster.as_deref().or(row.st_poster.as_deref()),
-                VKind::Series => row.st_poster.as_deref(),
-            }
-            .or(Some(&row.id)),
-            0,
-        ),
-    );
+    if poster.is_some() {
+        image_tags.insert("Primary".to_string(), image_tag(poster, 0));
+    }
     // Sempre há backdrop: arte da série ou quadro do primeiro episódio.
-    let backdrop_image_tags = vec![image_tag(row.st_backdrop.as_deref().or(Some(&row.id)), 1)];
+    let backdrop_image_tags = match row.st_backdrop.as_deref().or(frame) {
+        Some(b) => vec![image_tag(Some(b), 1)],
+        None => Vec::new(),
+    };
 
     let user_data = Some(UserItemDataDto {
         unplayed_item_count: Some(row.unplayed as i32),
