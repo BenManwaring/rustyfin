@@ -798,6 +798,7 @@ fn map_db_item_to_dto(config: &AppConfig, row: DbItemRow) -> BaseItemDto {
         id: row.id.clone(),
         path: Some(row.path.clone()),
         protocol: "File".to_string(),
+        video_type: "VideoFile".to_string(),
         media_streams: streams.clone(),
         container: crate::api::stream::jellyfin_container(container.as_deref()),
         size: row.size_bytes,
@@ -825,7 +826,9 @@ fn map_db_item_to_dto(config: &AppConfig, row: DbItemRow) -> BaseItemDto {
     // Clientes só pedem imagens listadas em ImageTags. Primary existe se há poster local
     // ou se o vídeo foi inspecionado (miniatura via ffmpeg); Backdrop só com arquivo local.
     let mut image_tags = std::collections::HashMap::new();
-    if row.poster_path.is_some() || row.video_codec.is_some() {
+    // Without ffmpeg there is no frame to serve, and the Roku app retries a promised picture forever.
+    let has_frame = row.video_codec.is_some() && crate::transcode::can_transcode();
+    if row.poster_path.is_some() || has_frame {
         image_tags.insert(
             "Primary".to_string(),
             image_tag(row.poster_path.as_deref(), row.modified_at),
@@ -833,10 +836,10 @@ fn map_db_item_to_dto(config: &AppConfig, row: DbItemRow) -> BaseItemDto {
     }
     // Moonfin e outros clientes só usam itens com Backdrop na faixa de destaque. Sem arquivo
     // local/TMDB, o servidor gera um quadro do vídeo (ver api/images.rs).
-    let backdrop_image_tags = match (row.backdrop_path.as_deref(), row.video_codec.as_deref()) {
+    let backdrop_image_tags = match (row.backdrop_path.as_deref(), has_frame) {
         (Some(b), _) => vec![image_tag(Some(b), row.modified_at)],
-        (None, Some(_)) => vec![image_tag(Some("frame-backdrop"), row.modified_at)],
-        (None, None) => Vec::new(),
+        (None, true) => vec![image_tag(Some("frame-backdrop"), row.modified_at)],
+        (None, false) => Vec::new(),
     };
 
     let display_name = row.tmdb_title.clone().unwrap_or_else(|| row.name.clone());
