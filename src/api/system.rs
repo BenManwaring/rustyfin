@@ -10,7 +10,7 @@ pub async fn get_system_info_public(State(config): State<Arc<AppConfig>>) -> imp
         id: config.server_id.clone(),
         server_name: crate::settings::server_name(),
         version: config.version.clone(),
-        product_name: "Rustyfin".to_string(),
+        product_name: "Jellyfin Server".to_string(),
         operating_system: std::env::consts::OS.to_string(),
         startup_wizard_completed: true,
     })
@@ -21,7 +21,7 @@ pub async fn get_system_info(State(config): State<Arc<AppConfig>>) -> impl IntoR
         id: config.server_id.clone(),
         server_name: crate::settings::server_name(),
         version: config.version.clone(),
-        product_name: "Rustyfin".to_string(),
+        product_name: "Jellyfin Server".to_string(),
         operating_system: std::env::consts::OS.to_string(),
         startup_wizard_completed: true,
         can_self_restart: false,
